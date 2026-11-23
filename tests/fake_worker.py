@@ -15,7 +15,11 @@ Modes:
     outside  fixes the bug, changes a file outside the allowed paths, and
              tries to write a file outside the working copy
     loop     repeats one identical tool call forever
-    stall    makes a different tool call each turn forever and changes nothing
+    stall    cycles through the same three tool calls forever and changes
+             nothing
+    research makes twelve different tool calls, as a worker reading a library
+             would, and then fixes the bug
+    chatter  writes a turn of text without any tool call forever
     silent   prints one tool call and then nothing, without ending
     lint     fixes the bug but leaves a TODO marker, unless its prompt reports
              an earlier failure of a project-wide gate
@@ -103,7 +107,20 @@ def main() -> None:
         turn = 0
         while True:
             turn += 1
-            emit(turn, f"cat file{turn}")
+            emit(turn, f"cat file{turn % 3}")
+            time.sleep(0.05)
+    elif mode == "research":
+        for turn in range(1, 13):
+            emit(turn, f"cat vendor/file{turn}.rs")
+            time.sleep(0.02)
+        emit(13, "edit calc.py")
+        fix_bug()
+    elif mode == "chatter":
+        turn = 0
+        while True:
+            turn += 1
+            event = {"type": "assistant", "message": {"id": f"msg_{turn}", "content": [{"type": "text", "text": "thinking it over"}]}}
+            print(json.dumps(event), flush=True)
             time.sleep(0.05)
     elif mode == "silent":
         emit(1, "sleep")

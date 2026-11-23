@@ -210,7 +210,7 @@ def test_extra_local_models_are_routes(project):
 # project-wide gates and rules, a tool cache, hidden paths, a fixed base
 # commit, a hung worker, turn counts of stopped workers, and review verdicts.
 
-_ALL_MODES = ("good", "bad", "tamper", "outside", "loop", "stall", "silent", "lint", "peek", "cache")
+_ALL_MODES = ("good", "bad", "tamper", "outside", "loop", "stall", "silent", "lint", "peek", "cache", "research", "chatter")
 
 
 def test_project_gate_failure_gets_one_more_try_on_the_same_route(project):
@@ -307,3 +307,219 @@ def test_review_needs_passed_work(project):
     _run(project, ["bad", "jim"])
     with pytest.raises(ValueError):
         supervisor.review_task(project, "fix-sub", "accept")
+
+
+# The scenarios below cover the faults the second milestone of the first real
+# project showed: a second run that overwrote the first, reviews the command
+# refused, a stall rule that stopped workers who were reading, hand-off notes
+# short of DOC-3, server settings nobody recorded, and library documentation
+# workers had to dig out of source code.
+
+
+def test_second_run_keeps_the_first_runs_records(project):
+    first = _run(project, ["bad", "jim"])
+    assert first["state"] == "handed_off"
+    second = _run(project, ["good", "jim"])
+    runs = project.lw / "runs" / "fix-sub"
+    # Attempt numbers continue, so nothing of the first run was written over.
+    assert (runs / "fix-sub-a1.jsonl").exists() and (runs / "fix-sub-a1.patch").exists()
+    assert (runs / "fix-sub-a2.jsonl").exists()
+    assert second["branch"] == "lw/fix-sub-a2"
+    assert [(a["run"], a["n"], a["route"]) for a in second["attempts"]] == [(1, 1, "bad"), (2, 2, "good")]
+    # The second run's worker is not told about the first run's failure.
+    assert "Earlier attempts" not in (runs / "fix-sub-a2.prompt.txt").read_text()
+    third = _run(project, ["good", "jim"])
+    assert third["branch"] == "lw/fix-sub-a3"
+    assert "lw/fix-sub-a2" in _git(project.root, "branch", "--list", "lw/*")
+
+
+def test_earlier_pass_can_be_reviewed_after_a_failed_rerun(project):
+    _run(project, ["good", "jim"])
+    _run(project, ["bad", "jim"])
+    with pytest.raises(ValueError, match="--attempt"):
+        supervisor.review_task(project, "fix-sub", "accept")
+    with pytest.raises(ValueError, match="no passing attempt 2"):
+        supervisor.review_task(project, "fix-sub", "accept", attempt=2)
+    review = supervisor.review_task(project, "fix-sub", "accept", "the first run's work", attempt=1)
+    assert (review["route"], review["attempt"], review["branch"]) == ("good", 1, "lw/fix-sub-a1")
+    outcome = json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())
+    assert outcome["reviewed"]["attempt"] == 1 and outcome["waiting_on"] == "merge"
+
+
+def test_orchestrator_takeover_can_be_reviewed(project, capsys):
+    outcome = _run(project, ["bad", "orchestrator", "jim"])
+    assert outcome["waiting_on"] == "orchestrator"
+    with pytest.raises(ValueError, match="--takeover"):
+        supervisor.review_task(project, "fix-sub", "accept")
+    with pytest.raises(ValueError, match="does not exist"):
+        supervisor.review_task(project, "fix-sub", "accept", takeover="no-such-commit")
+    head = _git(project.root, "rev-parse", "HEAD").strip()
+    review = supervisor.review_task(project, "fix-sub", "accept", "finished by hand", ["a defect"], takeover="HEAD")
+    assert (review["route"], review["commit"], review["level"]) == ("orchestrator", head, "close")
+    assert "| fix-sub | orchestrator, 1 |" in supervisor.reviews_report(project)
+    # The command line reports a refusal as a message and a non-zero status.
+    assert supervisor.main(["--project", str(project.root), "review", "fix-sub", "accept", "--attempt", "9"]) == 1
+    assert "no passing attempt 9" in capsys.readouterr().err
+
+
+def test_reading_worker_is_not_stopped_as_stalled(project):
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    # Twelve turns of reading exceed the stall limit of five, and each turn
+    # makes a tool call the worker has not made before.
+    outcome = _run(project, ["research", "jim"])
+    assert outcome["state"] == "passed"
+
+
+def test_worker_without_tool_calls_is_stopped_as_stalled(project):
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    outcome = _run(project, ["chatter", "jim"])
+    assert outcome["check_failed"] == "bound:no_progress"
+
+
+def test_note_to_the_user_has_the_four_items_in_order(project):
+    outcome = _run(project, ["bad", "jim"])
+    note = Path(outcome["note"]).read_text()
+    # DOC-3: the decision, the part of the overview, what was tried, the files.
+    headings = ["## 1. Needed from you", "## 2. Where the problem sits", "## 3. Tried and ruled out", "## 4. Files to open first"]
+    positions = [note.index(h) for h in headings]
+    assert positions == sorted(positions)
+    assert "failed the check `acceptance`" in note and "Decide whether the acceptance tests ask for the right thing" in note
+    assert "Worker's code, or an acceptance test that asks for the wrong thing" in note
+    assert "- bad, attempt 1 (1 turns," in note
+    # The files it names exist, and the note stands alone: project and goal are in it.
+    gates = project.lw / "runs" / "fix-sub" / "fix-sub-a1-gates"
+    assert gates.is_dir() and f"1. the check output in {gates}" in note
+    assert str(project.lw / "tasks" / "fix-sub.files") in note
+    assert f"Project: {project.root}" in note and "Make sub() subtract." in note
+
+
+def _model_server(settings):
+    """Starts a stand-in model server that reports model ``m`` as loaded.
+
+    Args:
+        settings: The body it returns for ``GET /settings``, or None to
+            answer that path with status 404.
+
+    Returns:
+        The running server. The caller shuts it down.
+    """
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/v1/models":
+                body = {"data": [{"id": "m", "status": {"value": "loaded"}}]}
+            elif self.path == "/settings" and settings is not None:
+                body = settings
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _fixing_worker(prompt, cwd, route, transcript, allowed_tools, bounds=None, **_):
+    """Stands in for `worker.run_worker` on a real local route: fixes the bug without a model."""
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("")
+    (cwd / "calc.py").write_text((cwd / "calc.py").read_text().replace("a + b  # sub", "a - b  # sub"))
+    return worker.WorkerRun(route=route.name, model=route.model, exit_code=0, is_error=False, num_turns=1, transcript=str(transcript))
+
+
+def test_server_settings_are_recorded_with_the_attempt(project, monkeypatch):
+    shared = {"temperature": 0.1, "top_p": 0.95}
+    server = _model_server({"shared": True, "defaults": shared})
+    monkeypatch.setattr(worker, "run_worker", _fixing_worker)
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        project.models = {"fast": {"base_url": url, "model": "m", "expect": {"temperature": 0.1}}}
+        outcome = _run(project, ["fast", "jim"])
+    finally:
+        server.shutdown()
+    assert outcome["state"] == "passed"
+    assert outcome["attempts"][0]["server_settings"] == shared
+    assert records.load(project.lw / "records" / "attempts.jsonl")[0]["server_settings"] == shared
+
+
+def test_unexpected_server_settings_stop_the_task_before_any_worker(project, monkeypatch):
+    server = _model_server({"shared": True, "defaults": {"temperature": 1.0}})
+    started = []
+    monkeypatch.setattr(worker, "run_worker", lambda *a, **k: started.append(a))
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        project.models = {"fast": {"base_url": url, "model": "m", "expect": {"temperature": 0.1}}}
+        outcome = _run(project, ["fast", "good", "jim"])
+    finally:
+        server.shutdown()
+    # The task goes to the orchestrator at once: the next route is not spent on a set-up fault.
+    assert (outcome["state"], outcome["waiting_on"], outcome["check_failed"]) == ("handed_off", "orchestrator", "settings")
+    assert [a["route"] for a in outcome["attempts"]] == ["fast"] and not started
+    assert "temperature is 1.0, expected 0.1" in outcome["attempts"][0]["detail"]
+    assert "Set the server's shared settings" in Path(outcome["note"]).read_text()
+    # An attempt whose worker never started says nothing about the model.
+    store = project.lw / "records" / "attempts.jsonl"
+    assert records.first_pass_yield(store, "fast", "bugfix", 10) == (1.0, 0)
+    assert records.summary(store, route="fast") == []
+
+
+def test_server_without_a_settings_answer(project):
+    server = _model_server(None)
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        assert worker.server_settings(url) is None
+    finally:
+        server.shutdown()
+    assert worker.settings_mismatch({}, None) == []
+    assert worker.settings_mismatch({"temperature": 0.1}, None) == ["temperature is None, expected 0.1"]
+
+
+_PAGE = (
+    "<html><head><title>t</title></head><body><nav>SIDEBAR LINKS</nav>"
+    "<main><h1>Struct Lamp</h1><p>Lights the\nroom.</p><pre>fn on(&amp;self)\n    -&gt; bool</pre></main>"
+    "<script>var x = 1;</script></body></html>"
+)
+
+
+def test_library_documentation_is_built_and_named_to_workers(project, tmp_path):
+    before = supervisor.load_task(project, "fix-sub").digest
+    _run(project, ["good", "jim"])
+    runs = project.lw / "runs" / "fix-sub"
+    assert "Reference:" not in (runs / "fix-sub-a1.prompt.txt").read_text()
+
+    html = tmp_path / "doc"
+    (html / "lamp").mkdir(parents=True)
+    (html / "lamp" / "struct.Lamp.html").write_text(_PAGE)
+    (html / "src").mkdir()
+    (html / "src" / "lamp.rs.html").write_text(_PAGE)
+    project.reference = [f'python3 -m lw.apidoc {html} "$LW_REFERENCE_DIR"']
+    assert [(code, out) for _, code, out in supervisor.build_reference(project)] == [(0, f"1 pages written to {project.reference_dir}")]
+    text = (project.reference_dir / "lamp" / "struct.Lamp.txt").read_text()
+    # Only the page's main content survives, and preformatted text keeps its lines.
+    assert text == "# Struct Lamp\n\nLights the room.\n\nfn on(&self)\n    -> bool\n"
+    assert "- lamp/struct.Lamp.txt" in (project.reference_dir / "INDEX.md").read_text()
+    assert not (project.reference_dir / "src").exists()
+
+    outcome = _run(project, ["good", "jim"])
+    prompt = (runs / "fix-sub-a2.prompt.txt").read_text()
+    assert f"Start with {project.reference_dir / 'INDEX.md'}." in prompt
+    assert [a["reference"] for a in outcome["attempts"]] == [False, True]
+    # The documentation is part of what a worker is given, so the digest shows it.
+    assert outcome["digest"] != before
+    # The documentation stays out of the project's history and out of the work.
+    assert _git(project.root, "status", "--porcelain").strip() == ""
+
+
+def test_failing_reference_command_is_reported(project, capsys):
+    assert supervisor.main(["--project", str(project.root), "reference"]) == 1
+    (project.lw / "project.toml").write_text('reference = ["echo broken >&2; exit 3", "echo never"]\n')
+    assert supervisor.main(["--project", str(project.root), "reference"]) == 1
+    out = capsys.readouterr().out
+    assert "[exit 3]" in out and "broken" in out and "never" not in out

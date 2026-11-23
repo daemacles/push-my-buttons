@@ -100,8 +100,10 @@ class Bounds:
     Attributes:
         max_turns: Turn limit passed to the worker itself.
         timeout_s: Wall-clock limit in seconds, enforced by the launcher.
-        stall_turns: Number of consecutive assistant turns without a change to
-            the working copy that counts as no progress. Zero disables the check.
+        stall_turns: Number of consecutive assistant turns without progress
+            that stops the worker. A turn makes progress when the working copy
+            changed during it or when it made a tool call the worker had not
+            made before in this run. Zero disables the check.
         repeat_calls: Number of identical consecutive tool calls that counts as
             a loop. Zero disables the check.
         idle_s: Seconds without any line of output from the worker that
@@ -125,6 +127,8 @@ class Route:
         local: True when the worker must talk to the local model server.
         base_url: Server address for a local route. Unused otherwise.
         extra_env: Further variables set in the worker's environment only.
+        expect: Server settings an attempt on a local route requires, by
+            name. Empty requires nothing. See `settings_mismatch`.
         command: A stand-in program to run instead of Claude Code, used by
             tests that need a worker with scripted behaviour. The path of a
             file holding the prompt is appended as its last argument. None
@@ -136,6 +140,7 @@ class Route:
     local: bool = True
     base_url: str = LOCAL_BASE_URL
     extra_env: dict = field(default_factory=dict)
+    expect: dict = field(default_factory=dict)
     command: list[str] | None = None
 
 
@@ -186,6 +191,52 @@ def check_model_loaded(base_url: str, model: str, timeout_s: float = 5.0) -> Non
         raise ModelNotLoadedError(f"model {model} is listed but its status is {value!r}")
     ids = [entry.get("id") for entry in listing.get("data", [])]
     raise ModelNotLoadedError(f"model {model} is not listed at {url}; listed: {ids}")
+
+
+def server_settings(base_url: str, timeout_s: float = 5.0) -> dict | None:
+    """Reads the default request settings a local model server applies.
+
+    A worker's requests name no sampling values, so the server's defaults
+    decide them. The supervisor stores the answer with each attempt.
+
+    Args:
+        base_url: Address of the server's API root, without a path.
+        timeout_s: Seconds to wait for the server's answer.
+
+    Returns:
+        The server's shared defaults by name, for example ``temperature``.
+        An empty map means the server shares none and applies its built-in
+        ones. None means the server did not answer the question in the
+        expected form, which is normal for a server without this endpoint.
+    """
+    url = base_url.rstrip("/") + "/settings"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+            answer = json.load(resp)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    defaults = answer.get("defaults") if isinstance(answer, dict) else None
+    return dict(defaults) if isinstance(defaults, dict) else None
+
+
+def settings_mismatch(expected: dict, actual: dict | None) -> list[str]:
+    """Compares the server settings a project expects with what the server reports.
+
+    Args:
+        expected: Setting names and the values the project requires.
+        actual: The server's answer from `server_settings`. None counts as
+            every expected setting being absent.
+
+    Returns:
+        One sentence per expected setting that is absent or different, in
+        the order of ``expected``. Empty when all of them match.
+    """
+    out = []
+    for key, want in expected.items():
+        have = (actual or {}).get(key)
+        if have != want:
+            out.append(f"{key} is {have!r}, expected {want!r}")
+    return out
 
 
 def worker_env(route: Route) -> dict:
@@ -347,6 +398,10 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
     sel.register(proc.stdout, selectors.EVENT_READ)
     last_fp = _tree_fingerprint(cwd)
     stalled = 0
+    # Every tool call made so far, and whether the turn now arriving has made
+    # one that is not among them.
+    seen_calls: set[str] = set()
+    turn_novel = False
     last_call = None
     last_msg_id = None
     repeats = 0
@@ -380,23 +435,32 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
         # turn is recognised by a change of message id.
         message = event.get("message", {})
         new_turn = message.get("id") != last_msg_id
+        first_turn = last_msg_id is None
         last_msg_id = message.get("id")
+        if new_turn and not first_turn:
+            # The turn that just ended is judged here, when the next one
+            # begins, because only now have its tool calls run. Reading a file
+            # for the first time counts as progress: measured on the first
+            # Rust project, workers stopped by a rule that counted only file
+            # changes were still reading a library's source.
+            fp = _tree_fingerprint(cwd)
+            stalled = 0 if fp != last_fp or turn_novel else stalled + 1
+            last_fp = fp
+            turn_novel = False
+            if bounds.stall_turns and stalled >= bounds.stall_turns:
+                reason = "no_progress"
+                break
         for block in message.get("content", []):
             if block.get("type") != "tool_use":
                 continue
             call = json.dumps([block.get("name"), block.get("input")], sort_keys=True)
             repeats = repeats + 1 if call == last_call else 1
             last_call = call
+            if call not in seen_calls:
+                seen_calls.add(call)
+                turn_novel = True
         if bounds.repeat_calls and repeats >= bounds.repeat_calls:
             reason = "repeat_call"
-            break
-        if not new_turn:
-            continue
-        fp = _tree_fingerprint(cwd)
-        stalled = 0 if fp != last_fp else stalled + 1
-        last_fp = fp
-        if bounds.stall_turns and stalled >= bounds.stall_turns:
-            reason = "no_progress"
             break
     if reason:
         # The worker runs in its own session, so this also ends its child processes.

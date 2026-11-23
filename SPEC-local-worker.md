@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 10)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 13)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -93,10 +93,35 @@ The first project (OI-3) is in `turtle/`, a git repository of its own that the o
 - Off-limits file: every task named one file the workers must not read. A search of every transcript found no tool call that opened it or looked for it.
 - On `integration`: `cargo build`, `cargo clippy` and `cargo doc` print no warning, and 116 tests pass.
 - Rust settings used: `fail_line = '^test .* \.\.\. FAILED$'`, `max_changed_lines = 800`, regression command `cargo test --locked`, and `CARGO_HOME=/tmp/lw-cargo-home` in the environment of every `lw run`. A cold build and lint run took 13 s, so no shared build directory was needed. Since 2026-11-23 the project lists `~/.cargo` as a tool directory instead; a fetch and the full gate were measured to work inside the sandbox that way.
-- `lua-language-server` 3.19.2 is installed in `/mnt/win_f/llms/tools/lua-language-server`. It has not yet been run inside the sandbox.
+- `lua-language-server` 3.19.2 is installed in `/mnt/win_f/llms/tools/lua-language-server`. Since milestone 2 it runs inside the sandbox as part of the project gate.
+
+**First project, milestone 2 (measured 2026-11-23)**
+Milestone 2 is five tasks that embed Lua: a script loader, the bridge between Lua and the engine, a headless session, the smoke mode with the program entry point, and a sample world written in Lua. It is on turtle's `integration` branch and waits for Jim's approval to merge. Sources as for milestone 1.
+- Outcome: 5 of 5 tasks done in 18 attempts. 3 passed on the fast model at the first attempt of their final run. 1 was taken from a Sonnet worker. 1 was handed to the orchestrator, who merged the large model's last attempt after correcting a fault in its own test file.
+- Attempts by route: fast model 3 passed of 7, large model 0 passed of 8, Sonnet 2 passed of 3. Worker wall time: fast 110 min, large 143 min, Sonnet 3.9 min.
+- 6 of the 15 local attempts measured an orchestrator setting, not the models. A stall limit of 15 turns, carried over from milestone 1, stopped workers that were still reading the Lua crate's source. The limit is now 30 turns and the turn limit 80.
+- Large model: after the limits were loosened it failed 4 more times. Three attempts wrote nothing usable in up to 30 minutes, at 32 to 64 s a turn. The fourth passed the acceptance tests and failed the project gate on a lint in a test file the orchestrator wrote, which a worker may not edit.
+- Fast model on tasks that need API research: the passing attempts took 47 to 73 turns and 13 to 26 minutes, against 2 to 9 minutes for milestone 1's modules.
+- Sonnet: the first Claude worker use on a real project, 3 runs, 3.9 min, 1.38 million input tokens and 22,000 output tokens as the worker reported them. What that cost against the plan's usage limits is not measured (OI-6). One Sonnet attempt failed `protected_paths` because it ran `cargo fmt`, which reformatted the orchestrator's test file; the rules file now forbids running a formatter over the project.
+- Review against the goal (CHK-7): 4 of the 5 tasks had defects no check caught, 12 defects in all; the Sonnet task had none. Examples: a report that printed a seed of zero when the script declared none, a helper that was written and never called, a wrong-typed field that silently took its default. The orchestrator fixed each and added one test. Over both milestones, 6 of 13 reviewed tasks had such defects.
+- Off-limits file: no tool call in any milestone 2 transcript names it.
+- The language server reports only undocumented global functions, and a world script declares its functions as locals. `turtle/scripts/check_lua_docs.py` covers the gap in the project gate.
+- On `integration`: the gate prints no warning and 185 tests pass. `turtle --steps 4 examples/simple_room.lua | cat` exits 0.
+- Supervisor faults found: (1) running a task again restarted its attempt numbers, so the earlier outcome and transcripts were overwritten; (2) `lw review` refused a task that was handed off or whose passing attempt belonged to an earlier run, so two verdicts were recorded by hand; (3) the stall limit counted turns without a file change, which cannot tell research from idling. All three were fixed later the same day (Appendix A.1).
+- Orchestrator fault: acceptance tests were compile-checked before use but not linted, and the project gate lints them. They are now linted first.
+
+**Sampling temperature of the local workers (found 2026-11-23)**
+*Temperature* scales how random the choice of each next token is: 0 always takes the likeliest token, 1.0 samples from the model's own distribution.
+- Measured: a worker's request carries no `temperature`, `top_p` or `top_k`. A capture server recorded the request Claude Code sends with the supervisor's worker environment; it carries `max_tokens` 32000 and adaptive thinking.
+- So the server's default applies. Strata takes the first of: the request, the Chat settings shared with other apps, the config's `sampling` block, the model card (`serve/server.py`, `Service._run`).
+- Until 2026-11-23 08:57 PST neither server had shared Chat settings and neither config has a `sampling` block: the servers' output shows no settings loaded at their start on 2026-11-22 and none set before that time. Every worker turn of milestones 1 and 2 therefore ran with the model card's thinking set: temperature 1.0, top_p 0.95, top_k 20, and on the fast model also a presence penalty of 1.5. This is derived from the server code and its output; the per-request log does not record sampling.
+- At 08:57 Jim shared Chat settings on both servers: temperature 0.1, top_p 0.95, top_k 30 on port 8080 and 20 on port 8082. `GET /settings` confirms both. They are kept in a `.shared-settings.json` file beside each config and survive a restart.
+- Not changed by that: the fast model's presence penalty of 1.5 still applies, because the shared settings do not set it and only a temperature of 0 removes it. The model card's own coding set for that model is temperature 0.6 with no presence penalty.
+- Since draft 13 the supervisor stores the server's shared settings with every local attempt, and the first project requires temperature 0.1 on both local routes.
+- Not measured: whether the lower temperature changes first-pass yield. Of the 13 failed attempts of milestone 2, 8 changed no file, 1 edited a protected test, 1 failed only a lint in the orchestrator's own test, and 3 ended with code that did not compile when the worker was stopped or ran out of turns. Only those 3 are of a kind that sampling could plausibly affect.
 
 **Not available / not done**
-- No Claude worker has been needed on a real project task. What such runs cost against the plan's usage limits is still unmeasured (OI-6).
+- What Claude worker runs cost against the plan's usage limits is still unmeasured (OI-6).
 - More than one worker at a time is not built and not measured (deliverable 6).
 - Kata is installed (stated by Jim on 2026-11-22). Its version and database directory are not recorded here, and it has not been evaluated or set up for any project.
 
@@ -152,6 +177,14 @@ These state outcomes. The mechanisms are yours to choose (section 4).
 - DOC-2. A change to the system's parts, flows or status MUST update the overview and its "last updated" line in the same piece of work. A milestone MUST NOT be reported as passed while the overview is out of date.
 - DOC-3. Anything escalated to Jim MUST state, in this order: the decision or action needed from him; the part of the architecture overview where the problem sits, by its name there; what was tried and ruled out; and the files to open first, most useful first. It MUST be readable without the chat that produced it.
 
+### Feedback on the working conditions
+- META-1. At every milestone report, and whenever Jim asks, you MUST report what in the working conditions held the work back. The report MUST list:
+  - each rule, file permission, sandbox limit or missing tool that blocked or slowed a step, with what it cost;
+  - each workaround you used where a direct approach was closed to you, with what the direct approach was;
+  - for each of those, the change to a rule, permission or tool that would have removed it, as a proposal for Jim.
+
+  You MUST NOT make such a change yourself. When there is nothing to list, the report MUST say so. The same applies to what workers ran into, as far as their transcripts and failed checks show it.
+
 ### Later scope: planning and tracking (do not build yet)
 Keep these in mind so the supervisor does not rule them out.
 - PLAN-1. Each project keeps in git: a spec with stable requirement IDs, an ordered list of milestones with exit criteria, and a record of design decisions.
@@ -196,6 +229,7 @@ Your choice; state it and the reason, and fold these into the overview so it can
 - CHK-8: the record of those runs exists and can be queried by route and kind of task.
 - SAFE-7: after an unattended batch, the main branch is unchanged.
 - MOD-2, STO-3: each measurement is in the results file with date, layout and command, and the file contains no credential.
+- META-1: each milestone report has a section on working conditions with the three lists, or the statement that there was nothing to list.
 - DOC-1 to DOC-3: a reader with only the spec can name the part responsible for a given failed check. A forced escalation to Jim produces a note with the four items of DOC-3.
 
 ## 7. Deliverables
@@ -213,14 +247,14 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 - OI-1. (Resolved in draft 6.) **Serving layout.** Jim chose (b) on 2026-11-22: Qwen3.6-35B-A3B at 4-bit on the RTX 4090 as the first route, and Qwen3.8-Flash-Next at 8-bit on the two Ada cards plus RAM as the second. Evidence: `RECOMMENDATION-OI-1.md`. The options were: (a) One large model on all three GPUs, as measured. (b) A smaller fast model on the RTX 4090 and a large model on the two Ada cards plus RAM, escalating from the first to the second. (c) Something else the measurements suggest. Default until deliverable 4: (a).
 - OI-2. (Resolved in draft 4.) **Orchestrator model.** Fable, which Jim's Max plan includes.
-- OI-3. (Resolved in draft 6.) **First project.** The terminal grid-world engine specified in `TURTLE_SPEC.md`, built in a `turtle` subdirectory of `push-my-buttons`. Milestone 1 of 6 is complete on its `integration` branch and waits for Jim's approval to merge (section 2).
+- OI-3. (Resolved in draft 6.) **First project.** The terminal grid-world engine specified in `TURTLE_SPEC.md`, built in a `turtle` subdirectory of `push-my-buttons`. Milestone 1 of 6 is merged to its `main`. Milestone 2 is complete on its `integration` branch and waits for Jim's approval to merge (section 2).
 - OI-4. **Other large models.** GLM-5.3-Flash (under the Maya runtime, https://github.com/mw00/project-maya) and DeepSeek-V4.1-Flash (under Strata) were candidates. Default: test them only if the current model leaves a gap. Jim, 2026-11-22: take this up after the first project (OI-3) is complete.
 - OI-5. **Monitors.** They use VRAM on the RTX 4090. Moving them to an Ada card matters only under layout (b), and needs Jim.
 - OI-6. **Claude worker on a subscription plan.** Whether headless Claude Code can run on subscription sign-in from a supervisor, and what it costs in usage limits, was unverified. Answered in part on 2026-11-22: a headless Claude worker started by the supervisor ran on the subscription sign-in, with no API key, and passed a task on the Sonnet route (`REPORT-2026-11-22.md`). Still open: what such runs cost against the plan's usage limits, which is not measured.
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-23 01:28 PST, after the supervisor changes that followed milestone 1 of the first project: project-wide gates, a rules file, tool directories, hidden paths, a fixed base commit, a hung-worker limit, a gate-only retry and the review command.
+**Last updated:** 2026-11-23 09:35 PST. The supervisor changed: reruns keep earlier records, reviews of earlier passes and takeovers, a stall rule that counts reading, hand-off notes in the form of DOC-3, server settings recorded and checked, and library documentation for workers. Jim lowered both servers' default sampling temperature to 0.1 (section 2).
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -231,16 +265,19 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Model serving, layout (b) | Running. Two Strata servers, one per model. |
 | Worker launcher (`lw/worker.py`) | Built. Used for every measurement in `RESULTS-2026-11-22.md`. |
 | Sandbox (`lw/sandbox.py`) | Built. |
-| Supervisor (`lw/supervisor.py`, command `bin/lw`) | Built. 30 real tasks passed on local models and one on Sonnet. Its failure path has now run on real work once per kind: a retry on the same route after a failed regression check, and a move from the fast model to the large one after a time limit and a failed acceptance check. The Claude, orchestrator and Jim routes have been reached only by scripted stand-in workers. |
+| Supervisor (`lw/supervisor.py`, command `bin/lw`) | Built. 33 real tasks passed on local models and three on Sonnet. Its failure path has run on real work as far as the orchestrator route: retries on one route, moves from the fast model to the large one, two tasks that fell through to Sonnet, and one handed to the orchestrator. The Jim route has been reached only by scripted stand-in workers. Since 2026-11-23 a second run of a task keeps the first run's attempts, transcripts and branches; that has run only in scripted tests. |
 | Attempt records and routing (`lw/records.py`) | Built. |
 | Planning loop (PLAN-1 to PLAN-3) | Not built. A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The orchestrator does this work by hand. The first project uses a light form: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
 | Issue tracker (PLAN-4) | Not built. Kata is installed and not evaluated. |
-| Review command (`lw review`, `lw reviews`) | Built on 2026-11-23. Records a verdict and the defects found with the task's outcome, and prints the review log with the escaped-defect count. The first project's eight reviews are recorded with it. |
+| Review command (`lw review`, `lw reviews`) | Built on 2026-11-23. Records a verdict and the defects found with the task's outcome, and prints the review log with the escaped-defect count. `--attempt N` reviews a passing attempt of an earlier run and `--takeover COMMIT` reviews work the orchestrator finished itself; both were added after two of the first project's thirteen reviews had to be recorded by hand, and have run only in scripted tests. |
 | Merge command | Not built. The orchestrator merges with git directly. |
-| Project-wide gates, rules file, tool directories, hidden paths, fixed base commit, hung-worker limit, gate-only retry | Built on 2026-11-23, each covered by a scripted test. Of these, only the tool directory has run on real work so far. |
+| Project-wide gates, rules file, tool directories, hidden paths, fixed base commit, hung-worker limit, gate-only retry | Built on 2026-11-23, each covered by a scripted test. The tool directory, rules file, project-wide gate and fixed base commit have run on real work; the others have not. |
 | Parallel workers | Not built. Waits for deliverable 6. |
-| Escalation notes in the form of DOC-3 | Not built. The supervisor's note to Jim gives the goal and the failed attempts, but not the decision needed, the part concerned or the files to open first. |
-| First real project (OI-3) | Milestone 1 of 6 complete on `turtle`'s `integration` branch, not merged to `main`. Milestone 2 waits for Jim's approval of the Lua script contract in `turtle/docs/LUA_API.md`. |
+| Escalation notes in the form of DOC-3 | Built on 2026-11-23, covered by a scripted test. The note gives, in order, the decision needed, the part of this appendix concerned, what was tried, and the files to open first. No real task has reached Jim yet. |
+| Stall rule that counts reading as progress | Built on 2026-11-23, covered by scripted tests. Not yet run on real work. |
+| Server settings recorded and checked per attempt | Built on 2026-11-23, covered by scripted tests and read from both live servers. A project may state the settings it expects; the first project expects temperature 0.1 on both local routes. |
+| Library documentation for workers (`lw reference`, `lw/apidoc.py`) | Built on 2026-11-23, covered by scripted tests. Built for the first project: 218 text pages for its two crates. No worker has used it yet. |
+| First real project (OI-3) | Milestone 1 of 6 merged to `turtle`'s `main`. Milestone 2 complete on its `integration` branch, not merged to `main`. |
 
 ### A.2 The parts
 
@@ -312,18 +349,19 @@ flowchart TD
 
 **What it is given**
 
-- Project settings in `.lw/project.toml`: the regression commands, the gate commands every task must pass, protected paths, tool directories workers may write, paths hidden from workers, the order of routes, and the limits on a worker. `lw init` writes a starting file.
+- Project settings in `.lw/project.toml`: the regression commands, the gate commands every task must pass, protected paths, tool directories workers may write, paths hidden from workers, the commands that build library documentation, the order of routes with the server settings each local route requires, and the limits on a worker. `lw init` writes a starting file.
 - Optionally a rules file named in the settings. Its text is added to every worker's prompt, because local workers run in Claude Code's bare mode and do not load a project's `AGENTS.md` or `CLAUDE.md`.
 - A task file, `.lw/tasks/<id>.toml`: the goal in words, the paths the worker may change, and the acceptance commands that must succeed.
 - Optional test files in `.lw/tasks/<id>.files/`. The orchestrator writes them, the supervisor copies them into the working copy, and the worker may not change them (CHK-1).
+- Optionally library documentation in `.lw/reference/`, built by `lw reference` from the project's `reference` commands. `lw/apidoc.py` turns a documentation tool's HTML pages into plain text files with an index. When the directory holds files, every worker's prompt names it and tells the worker to look an interface up there before reading a library's source. Each attempt records whether it had this.
 - A baseline, recorded by `lw init`: which regression tests already fail at the current commit, so that an old failure is not blamed on new work.
 
 **One attempt**
 
 1. **Working copy.** The supervisor creates a git worktree, which is a second checkout of the same repository, on its own branch `lw/<task>-a<N>`, and copies the task's test files into it. The branch starts from the commit given to `lw run --base`, or else from the commit the project's main checkout had checked out when `lw run` began. The commit is resolved once per run and recorded in each outcome, so the orchestrator may commit in the main checkout while a run is in progress. A task that depends on another's work still has to start after that work is merged.
-2. **Launch.** It checks that the route's model is listed and loaded, and refuses to start otherwise (SEP-3). Then it starts a headless Claude Code process in the working copy with the task as its prompt. For a local route the endpoint variables are set only in that process's environment (SEP-1).
+2. **Launch.** It checks that the route's model is listed and loaded, and refuses to start otherwise (SEP-3). For a local route it also reads the server's shared default settings from `GET /settings` and stores them with the attempt, because a worker's requests name no sampling values and the server's defaults decide them. When the project states the settings a route requires and the server differs, the attempt fails the check `settings` before any worker starts, and the task goes straight to the orchestrator instead of to the next route. Then it starts a headless Claude Code process in the working copy with the task as its prompt. For a local route the endpoint variables are set only in that process's environment (SEP-1).
 3. **Sandbox.** The worker runs inside bubblewrap, a Linux tool that needs no root rights. Inside it the whole file system is readable except the paths the project hides (SAFE-9), and only the working copy, `/tmp`, Claude Code's own state and the project's tool directories can be written (SAFE-2). The network stays reachable (SAFE-8).
-4. **Watching.** The supervisor reads the worker's output as it arrives and stops the worker at any of five limits: number of turns, wall time, turns without a change to the working copy, the same tool call repeated, and a set time without any output. The limits are in the `[bounds]` table of `project.toml`.
+4. **Watching.** The supervisor reads the worker's output as it arrives and stops the worker at any of five limits: number of turns, wall time, turns without progress, the same tool call repeated, and a set time without any output. A turn makes progress when the working copy changed during it or when it made a tool call the worker had not made before in that run, so a worker that is reading new files is not stopped and one that repeats itself or only writes text is. The limits are in the `[bounds]` table of `project.toml`.
 5. **Checks.** After the worker ends, whether it finished or was stopped, the checks below run in order and the first failure decides the attempt. A worker that was stopped but whose work passes every check still passes.
 
 | Order | Check | Fails when |
@@ -347,13 +385,14 @@ The acceptance and regression commands run inside the same sandbox, because they
 - Routes are tried in the order the project lists. Under layout (b) that is `fast`, `local`, `sonnet`, `orchestrator`, `jim`.
 - Each worker route gets a set number of attempts, given by `attempts_per_route`. A route gets one more when an attempt failed only `project_gate`.
 - The next attempt's prompt carries the name of the failed check and its output (CHK-6).
-- Reaching `orchestrator` or `jim` ends the run. The supervisor writes a note with the goal and the failure history into `.lw/inbox/`, and for `jim` also raises a desktop notification.
+- Reaching `orchestrator` or `jim` ends the run. The supervisor writes a note into `.lw/inbox/` in the form DOC-3 requires: what is needed from the reader, the part of this appendix concerned, what was tried, and the files to open first, followed by the goal and each attempt's output. For `jim` it also raises a desktop notification.
+- A task can be run again. The new run continues the attempt numbers, so the earlier run's transcripts, patches and branches stay, and the outcome file lists the attempts of every run with the number of their run. A worker is told only about failures of its own run.
 
 **Records and routing**
 
 - Every attempt is appended to `.lw/records/attempts.jsonl` with its route, kind of task, wall time, turns, token counts and result (CHK-8). A worker that was stopped writes no result line, so its turns are counted from its output and its token counts are recorded as zero.
-- `lw review <task> accept|reject` records the orchestrator's verdict, a note and each defect found. `lw reviews` prints the log and how many reviewed tasks had a defect that passed every check.
-- From these the supervisor computes first-pass yield: the share of tasks a route passed on its first attempt.
+- `lw review <task> accept|reject` records the orchestrator's verdict, a note and each defect found. By default it reviews the attempt that passed in the latest run; `--attempt N` names a passing attempt of an earlier run, and `--takeover COMMIT` reviews work the orchestrator finished itself after a hand-off. `lw reviews` prints the log and how many reviewed tasks had a defect that passed every check.
+- From these the supervisor computes first-pass yield: the share of tasks a route passed on its first attempt. An attempt whose worker never started, with the check `launch` or `settings`, is left out.
 - A route is skipped for a kind of task when its yield over its most recent tasks of that kind falls below a threshold. Both numbers are in the `[routing]` table.
 - A set fraction of passed tasks is marked for close review by the orchestrator, also set in `[routing]`.
 - `lw status` and `lw query` print these figures.
@@ -367,11 +406,12 @@ The acceptance and regression commands run inside the same sandbox, because they
 
 ### A.5 Where to start when something is escalated
 
-Every failed attempt is recorded with the name of what failed it. That name points to a part in A.2.
+Every failed attempt is recorded with the name of what failed it. That name points to a part in A.2. The supervisor's hand-off notes are written from the same table, kept as `_ESCALATION` in `lw/supervisor.py`; change both together.
 
 | What the record or note says | Part where the problem most likely sits | Open first |
 | --- | --- | --- |
 | `launch` | Model servers or route | `curl -s localhost:PORT/v1/models`; the server's log; `[models.*]` in `.lw/project.toml` |
+| `settings` | Model servers or route | `curl -s localhost:PORT/settings`; the `expect` entry of the route in `.lw/project.toml` |
 | `bound:timeout`, `bound:no_progress`, `bound:repeat_call`, `bound:idle`. A worker that reaches the turn limit just ends, and the checks then name the failure. | Worker, or a task too large or unclear for the model | The transcript in `.lw/runs/<task>/`; then the task file's goal; then `[bounds]` in `.lw/project.toml` |
 | `protected_paths`, `allowed_paths` | Worker went outside the task, or the task's allowed paths are too narrow | The patch in `.lw/runs/<task>/`; `allowed` in the task file |
 | `no_change` | Worker | The end of the transcript, for what the worker concluded |
@@ -392,6 +432,10 @@ Measured on the first project.
 - Warnings as failures: lint levels in the `[lints]` table of `Cargo.toml`, plus a gate script that also fails on any output line that starts with `warning`. Cargo prints some warnings about the manifest that no lint level can turn into errors.
 - A dependency is added by the orchestrator in the milestone that first uses it. Cargo warns about a dependency nothing uses, and `Cargo.toml` is a protected path.
 - `max_changed_lines` of 800. A documented Rust module of the first project ran to about 400 lines before its tests.
+- `max_turns` of 80 for a task that uses a crate the worker must read up on. With 40, a worker used every turn. `stall_turns` is back at 15 now that reading counts as progress; while only file changes counted, 15 stopped workers that were still reading the crate's source.
+- `reference` commands that run `cargo doc --locked --no-deps -p <crate>` and then `python3 -m lw.apidoc target/doc/<crate> "$LW_REFERENCE_DIR/<crate>"` for each library a worker must look up. Without it, the passing attempts of milestone 2 spent 47 to 73 turns, much of it reading the Lua crate's source.
+- A rule against running `cargo fmt` over the project. It reformats the supplied test files, which then fail `protected_paths`.
+- Lint the acceptance tests before a task uses them. The gate's lints cover test files, and a worker cannot edit a supplied test.
 
 ## Appendix B. Decision ledger (condensed)
 
@@ -439,3 +483,6 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 8 | 2026-11-22 | DOC-1 to DOC-3 added with their verification: an architecture overview kept current, and the content of anything escalated to Jim. Appendix A extended to meet DOC-1, with an index from failure to part. Jim's formatting and style edits. |
 | 9 | 2026-11-23 | Results of milestone 1 of the first project added to section 2, with the stale "not done" list replaced. Appendix A status and two facts in A.4 updated. OI-3 annotated. No requirement changed. |
 | 10 | 2026-11-23 | Jim approved thirteen proposals drawn from milestone 1. SAFE-9 and deliverable 6 added. HOW-1, SAFE-2, CHK-1, CHK-7, STO-1, PLAN-5 and section 4 extended. Appendix A updated for the supervisor changes, with A.6 on Rust projects. Section 2 corrected: the worker reported as idle had been stopped by a supervisor fault. |
+| 11 | 2026-11-23 | Results of milestone 2 of the first project added to section 2. Appendix A status and A.6 updated. OI-3 annotated. No requirement changed. |
+| 12 | 2026-11-23 | META-1 added with its verification: a report on working conditions at every milestone. Section 2 records the sampling temperature the workers ran at in milestones 1 and 2, and Jim's change of it. |
+| 13 | 2026-11-23 | Six supervisor changes recorded in Appendix A (A.1, A.4, A.5, A.6): the three faults of milestone 2 fixed, hand-off notes in the form of DOC-3, server settings recorded and checked per attempt, and library documentation built for workers in place of interface notes in task text. No requirement changed. |

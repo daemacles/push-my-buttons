@@ -20,6 +20,8 @@ Each project keeps its supervisor data in a ``.lw`` directory at its root:
     .lw/records/reviews.jsonl   one line per review verdict by the orchestrator
     .lw/inbox/<who>/<id>.md   hand-off notes for the orchestrator or the user
     .lw/runs/<id>/            transcripts, gate output and failed patches
+    .lw/reference/            documentation of the project's libraries, built
+                              by the ``reference`` command and named to workers
     .lw/worktrees/            working copies of tasks in flight
 
 A task's working copy is a git worktree, a second checkout that shares the
@@ -30,6 +32,8 @@ Usage:
     python3 -m lw.supervisor --project DIR init
     python3 -m lw.supervisor --project DIR run [--base REV] TASK_ID [TASK_ID ...]
     python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect TEXT ...]
+                                                  [--attempt N | --takeover COMMIT]
+    python3 -m lw.supervisor --project DIR reference
     python3 -m lw.supervisor --project DIR reviews
     python3 -m lw.supervisor --project DIR status
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
@@ -42,6 +46,7 @@ import datetime
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -83,6 +88,11 @@ hidden = []
 # prompt. Workers do not load the project's own instruction files.
 rules_file = ""
 
+# Commands that build documentation of the project's libraries, run by
+# `lw reference` in the main checkout. Each writes into the directory named by
+# the environment variable LW_REFERENCE_DIR. Workers are told where it is.
+reference = []
+
 # Routes tried in order. "orchestrator" and "jim" are hand-offs, not workers.
 routes = ["local", "sonnet", "orchestrator", "jim"]
 attempts_per_route = 2
@@ -96,9 +106,8 @@ fail_line = "^(FAILED|ERROR) "
 [bounds]
 max_turns = 40
 timeout_s = 1800
-# Turns without a change to the working copy that stop a worker. The design
-# starting value of 8 stopped workers that were still reading code
-# (RESULTS-2026-11-22.md, section D3), so the template starts higher.
+# Turns without progress that stop a worker. A turn makes progress when the
+# working copy changed or the worker made a tool call it had not made before.
 stall_turns = 15
 repeat_calls = 3
 # Seconds without any output from a worker that stop it as hung. Zero turns
@@ -125,6 +134,9 @@ gate_retries = 1
 [local]
 base_url = "http://localhost:8080"
 model = "qwen3.8-flash-next-unsloth-q8_0"
+# Server settings an attempt on this route requires. The supervisor reads the
+# server's shared defaults before each attempt and stops the task when one of
+# these differs. Example: expect = { temperature = 0.1 }
 
 # Further locally served models, each usable as a route under its own name:
 # [models.fast]
@@ -147,6 +159,8 @@ class Project:
             entries are taken from the project root.
         rules_file: Project-relative path of a text added to every worker's
             prompt, or an empty string for none.
+        reference: Commands that build the library documentation kept in
+            `reference_dir`.
         gates: Project-wide gate commands by group. ``acceptance`` lists
             commands every task must pass.
         routes: Route names in escalation order.
@@ -167,6 +181,7 @@ class Project:
     tool_dirs: list[str] = field(default_factory=list)
     hidden: list[str] = field(default_factory=list)
     rules_file: str = ""
+    reference: list[str] = field(default_factory=list)
     gates: dict = field(default_factory=dict)
     routes: list[str] = field(default_factory=lambda: ["local", "sonnet", "orchestrator", "jim"])
     attempts_per_route: int = 2
@@ -182,6 +197,17 @@ class Project:
     def lw(self) -> Path:
         """The project's supervisor data directory."""
         return self.root / ".lw"
+
+    @property
+    def reference_dir(self) -> Path:
+        """The directory that holds documentation of the project's libraries for workers."""
+        return self.lw / "reference"
+
+    def reference_files(self) -> list[Path]:
+        """Lists the files of the library documentation, sorted, or nothing when none was built."""
+        if not self.reference_dir.is_dir():
+            return []
+        return sorted(p for p in self.reference_dir.rglob("*") if p.is_file() and p.name != ".gitignore")
 
     def bound(self, name: str) -> float:
         """Returns one limit by name, falling back to the design starting value."""
@@ -243,9 +269,10 @@ class Task:
         overlay: Directory of files laid over the working copy, or None. Its
             files are protected automatically.
         routes: Route order for this task, or an empty list for the project's.
-        digest: Hash of the task file, its overlay, the project's rules text
-            and the project-wide gate commands, stored with every attempt so
-            a later change to any of them is visible.
+        digest: Hash of the task file, its overlay, the project's rules text,
+            the project-wide gate commands and the names and sizes of the
+            library documentation files, stored with every attempt so a later
+            change to any of them is visible.
     """
 
     id: str
@@ -272,7 +299,7 @@ def load_project(root: Path) -> Project:
     path = project.lw / "project.toml"
     if path.exists():
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-        for key in ("regression", "protected", "tool_dirs", "hidden", "rules_file", "gates",
+        for key in ("regression", "protected", "tool_dirs", "hidden", "rules_file", "reference", "gates",
                     "routes", "attempts_per_route", "allowed_tools", "fail_line"):
             if key in data:
                 setattr(project, key, data[key])
@@ -312,6 +339,10 @@ def load_task(project: Project, task_id: str) -> Task:
             digest.update(f.read_bytes())
     digest.update(project.rules().encode())
     digest.update("\n".join(project.gate_commands).encode())
+    # Left out when no documentation was built, so digests recorded before
+    # this setting existed still compare equal.
+    for f in project.reference_files():
+        digest.update(f"{f.relative_to(project.reference_dir)}:{f.stat().st_size}".encode())
     return Task(
         id=task_id,
         kind=data.get("kind", "general"),
@@ -602,6 +633,16 @@ def _prompt(project: Project, task: Task, previous: list[dict]) -> str:
     rules = project.rules()
     if rules:
         parts += ["", "Project rules:", rules]
+    if project.reference_files():
+        # One index at the top, or one per library a level below it.
+        indexes = sorted([*project.reference_dir.glob("INDEX.md"), *project.reference_dir.glob("*/INDEX.md")])
+        parts += [
+            "",
+            "Reference:",
+            f"- Documentation of the libraries this project uses is in {project.reference_dir} as plain text.",
+            *[f"- Start with {index}." for index in indexes],
+            "- Search it with Grep. Look an interface up there before you read a library's source.",
+        ]
     if previous:
         parts += ["", "Earlier attempts at this task failed. Their results:"]
         for rec in previous[-3:]:
@@ -623,26 +664,113 @@ def _route(project: Project, name: str) -> worker.Route:
     if name in project.fake_routes:
         return worker.Route(name=name, model="fake", local=True, command=list(project.fake_routes[name]))
     if name == "local":
-        return worker.local_route(
+        route = worker.local_route(
             model=project.local.get("model", worker.LOCAL_MODEL_ID),
             base_url=project.local.get("base_url", worker.LOCAL_BASE_URL),
         )
+        route.expect = dict(project.local.get("expect", {}))
+        return route
     if name in project.models:
         entry = project.models[name]
-        return worker.local_route(model=entry["model"], base_url=entry["base_url"], name=name)
+        route = worker.local_route(model=entry["model"], base_url=entry["base_url"], name=name)
+        route.expect = dict(entry.get("expect", {}))
+        return route
     if name in CLAUDE_ROUTES:
         return worker.Route(name=name, model=name, local=False)
     raise ValueError(f"unknown route: {name}")
 
 
+# What a hand-off note says for each failed check: the part of the spec's
+# architecture overview where the problem most likely sits, the decision the
+# receiver has to make, and the files to open first. The rows mirror the table
+# in Appendix A.5 of SPEC-local-worker.md and must change with it. In a file
+# entry, ``{runs}`` is the task's run directory, ``{task}`` its task file,
+# ``{files}`` its overlay directory and ``{settings}`` the project settings.
+_ESCALATION = {
+    "launch": (
+        "Model servers or route",
+        "Start or repair the model server of the route that failed to launch, or remove that route from the task, then run the task again.",
+        ["the server's own log", "{settings} (the `[local]` and `[models.*]` tables)"],
+    ),
+    "settings": (
+        "Model servers or route",
+        "Set the server's shared settings to the values the project expects, or change `expect` in the project settings, then run the task again.",
+        ["{settings} (the `expect` entry of the route)", "the server's `GET /settings` answer"],
+    ),
+    "bound": (
+        "Worker, or a task too large or unclear for the model",
+        "Decide whether to split or reword the task, raise a limit in `[bounds]`, or have the orchestrator do the work.",
+        ["{transcript}", "{task}", "{settings} (the `[bounds]` table)"],
+    ),
+    "protected_paths": (
+        "Worker went outside the task, or the task's allowed paths are too narrow",
+        "Decide whether the worker's change to a protected file was needed. If it was, the task or its tests must change; if not, the task needs another worker.",
+        ["{patch}", "{task} (`allowed` and `protected`)"],
+    ),
+    "allowed_paths": (
+        "Worker went outside the task, or the task's allowed paths are too narrow",
+        "Decide whether to widen the task's allowed paths or to reject the change.",
+        ["{patch}", "{task} (`allowed`)"],
+    ),
+    "no_change": (
+        "Worker",
+        "Decide whether the task is clear enough to try again, or should be done by the orchestrator.",
+        ["{transcript} (its end, for what the worker concluded)", "{task}"],
+    ),
+    "diff_size": (
+        "Task too large, or the limit too low for the project",
+        "Decide whether to split the task or raise `max_changed_lines`.",
+        ["{patch}", "{settings} (`max_changed_lines`)"],
+    ),
+    "acceptance": (
+        "Worker's code, or an acceptance test that asks for the wrong thing",
+        "Decide whether the acceptance tests ask for the right thing. If they do, the task needs a more capable worker or the orchestrator.",
+        ["{gates}", "{files}", "{patch}"],
+    ),
+    "project_gate": (
+        "Worker's code, usually a lint or documentation warning",
+        "Decide whether the gate's complaint is about the worker's code or about a supplied file, and correct whichever it is.",
+        ["{gates}", "{settings} (the `[gates]` table)", "{patch}"],
+    ),
+    "off_limits": (
+        "Worker reached for a source the project forbids",
+        "Decide what follows from a worker having named a forbidden source. Its work must not be merged.",
+        ["{transcript}", "{settings} (`hidden`)"],
+    ),
+    "regression": (
+        "Worker's code broke something else, or a test that passes only sometimes",
+        "Decide whether the new failure is real. If it is, the task needs another attempt; if the test is unreliable, the baseline must be recorded again.",
+        ["{gates}", "the baseline files in .lw/records/"],
+    ),
+    "route_skipped": (
+        "Records and routing",
+        "Decide whether the skipped route should be tried again for this kind of task, by changing `[routing]`.",
+        ["the output of `lw query` for that route and kind", "{settings} (the `[routing]` table)"],
+    ),
+}
+
+# Used when a failed check has no row of its own.
+_ESCALATION_DEFAULT = (
+    "Supervisor or sandbox",
+    "Decide how to proceed: the failed check is not one the supervisor has guidance for.",
+    ["{transcript}", "{task}"],
+)
+
+
 def _handoff(project: Project, task: Task, who: str, attempts: list[dict]) -> Path:
     """Writes the note that passes a task to the orchestrator or to the user.
+
+    The note is readable without the conversation that led to it and gives,
+    in this order, what DOC-3 of the spec requires: what is needed from the
+    reader, the part of the architecture overview concerned, what was tried,
+    and the files to open first.
 
     Args:
         project: The project.
         task: The task being handed over.
         who: The receiver, one of `HANDOFF_ROUTES`.
-        attempts: Every attempt so far, oldest first.
+        attempts: The attempts of the run that ended in this hand-off, oldest
+            first.
 
     Returns:
         The note's path. A desktop notification is also sent for the user
@@ -650,7 +778,45 @@ def _handoff(project: Project, task: Task, who: str, attempts: list[dict]) -> Pa
     """
     note = project.lw / "inbox" / who / f"{task.id}.md"
     note.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"# Task {task.id} needs {who}", "", "## Goal", "", task.goal, "", "## Attempts", ""]
+    last = attempts[-1] if attempts else {}
+    check = last.get("check_failed", "")
+    part, decision, files = _ESCALATION.get(check.split(":")[0], _ESCALATION_DEFAULT)
+    name = f"{task.id}-a{last['n']}" if last.get("n") else ""
+    run_dir = project.lw / "runs" / task.id
+    places = {
+        "runs": str(run_dir),
+        "task": str(project.lw / "tasks" / f"{task.id}.toml"),
+        "files": str(project.lw / "tasks" / f"{task.id}.files"),
+        "settings": str(project.lw / "project.toml"),
+        "transcript": last.get("transcript") or f"the transcripts in {run_dir}",
+        "patch": last.get("patch") or f"the patches in {run_dir}",
+        "gates": f"the check output in {run_dir / (name + '-gates')}" if name else f"the check output in {run_dir}",
+    }
+    lines = [
+        f"# Task {task.id} needs {who}",
+        "",
+        f"Project: {project.root}",
+        "",
+        "## 1. Needed from you",
+        "",
+        f"The task's last attempt failed the check `{check or 'none'}`. {decision}",
+        "",
+        "## 2. Where the problem sits",
+        "",
+        f"{part}. This is the part named in Appendix A.5 of SPEC-local-worker.md for a failed `{check or 'none'}`.",
+        "",
+        "## 3. Tried and ruled out",
+        "",
+    ]
+    for rec in attempts:
+        first = (rec.get("detail") or "").strip().splitlines()[:1]
+        figures = f"{rec.get('num_turns', 0)} turns, {rec.get('wall_s', 0)} s" if rec.get("route_attempt") else "not started"
+        lines.append(f"- {rec['route']}, attempt {rec['route_attempt']} ({figures}): failed `{rec['check_failed']}`. {first[0] if first else ''}")
+    if not attempts:
+        lines.append("- No worker route was tried.")
+    lines += ["", "## 4. Files to open first", ""]
+    lines += [f"{i}. {entry.format(**places)}" for i, entry in enumerate(files, 1)]
+    lines += ["", "## Goal of the task", "", task.goal, "", "## Output of each failed attempt", ""]
     for rec in attempts:
         lines += [
             f"### {rec['route']} attempt {rec['route_attempt']}: failed `{rec['check_failed']}`",
@@ -708,8 +874,36 @@ def _names_hidden(project: Project, transcript: Path) -> list[str]:
     return [entry for entry in project.hidden if entry in found]
 
 
+def _highest_attempt(project: Project, task_id: str, earlier: list[dict]) -> int:
+    """Finds the highest attempt number a task has already used.
+
+    Attempt numbers name transcripts, patches and branches. A number is never
+    used twice, so a second run of a task leaves the first run's files alone.
+
+    Args:
+        project: The project.
+        task_id: The task's name.
+        earlier: The attempts listed in the task's outcome so far.
+
+    Returns:
+        The highest number found among the outcome's attempts, the files in
+        the task's run directory and the task's branches. Zero when the task
+        has not run.
+    """
+    pattern = re.compile(rf"{re.escape(task_id)}-a(\d+)(?:[.-].*)?")
+    names = [p.name for p in (project.lw / "runs" / task_id).glob("*")]
+    names += [b.strip().removeprefix("lw/") for b in _git(project.root, "branch", "--format=%(refname:short)", "--list", f"lw/{task_id}-a*").splitlines()]
+    used = [int(m.group(1)) for m in map(pattern.fullmatch, names) if m]
+    used += [int(rec["n"]) for rec in earlier if rec.get("n")]
+    return max(used, default=0)
+
+
 def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
     """Takes one task through its routes until it passes or reaches a hand-off.
+
+    A task may be run more than once. Each call is one run. A later run keeps
+    the attempts, transcripts, patches and branches of the earlier ones, and
+    continues their attempt numbers.
 
     Args:
         project: The project's settings.
@@ -719,9 +913,11 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
 
     Returns:
         The task's outcome, which is also written to the outcomes directory.
-        Its ``state`` is ``passed`` or ``handed_off``. A passed task names its
-        branch and its review level. A handed-off task names who has it and
-        the check that failed last.
+        Its ``state`` is ``passed`` or ``handed_off`` and describes this run.
+        A passed task names its branch and its review level. A handed-off
+        task names who has it and the check that failed last. ``attempts``
+        lists the attempts of every run, oldest first, each with the number
+        of its run as ``run`` and its attempt number as ``n``.
 
     Raises:
         FileNotFoundError: The task file does not exist.
@@ -742,9 +938,28 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
     window = int(project.routing.get("window", 10))
     min_yield = float(project.routing.get("min_yield", 0.5))
 
+    out = project.lw / "outcomes" / f"{task.id}.json"
+    earlier: list[dict] = []
+    if out.exists():
+        earlier = json.loads(out.read_text(encoding="utf-8")).get("attempts", [])
+        for rec in earlier:
+            # Outcomes written before runs were numbered hold a single run.
+            rec.setdefault("run", 1)
+    run_no = max((rec["run"] for rec in earlier), default=0) + 1
+    n = _highest_attempt(project, task.id, earlier)
+
+    # The attempts of this run only: they are what the next worker and a
+    # hand-off note are told about. An earlier run may have had another goal.
     attempts: list[dict] = []
-    outcome = {"task": task.id, "kind": task.kind, "digest": task.digest, "base": base, "attempts": attempts}
-    n = 0
+    outcome = {"task": task.id, "kind": task.kind, "digest": task.digest, "base": base, "run": run_no,
+               "attempts": earlier + attempts}
+
+    def _record(rec: dict) -> None:
+        """Adds one attempt of this run to the outcome."""
+        rec.update(run=run_no)
+        attempts.append(rec)
+        outcome["attempts"] = earlier + attempts
+
     for route_name in task.routes or project.routes:
         if route_name in HANDOFF_ROUTES:
             note = _handoff(project, task, route_name, attempts)
@@ -759,7 +974,7 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
         # A route that keeps failing this kind of task is skipped (CHK-8).
         fpy, count = records.first_pass_yield(store, route_name, task.kind, window)
         if count >= window and fpy < min_yield:
-            attempts.append(
+            _record(
                 {"route": route_name, "route_attempt": 0, "passed": False, "check_failed": "route_skipped",
                  "detail": f"first-pass yield {fpy:.0%} over the last {count} {task.kind} tasks"}
             )
@@ -772,7 +987,8 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
             n += 1
             name = f"{task.id}-a{n}"
             rec = _attempt(project, task, route, route_attempt, name, base, base_record, bounds, run_dir, attempts)
-            attempts.append(rec)
+            rec.update(n=n)
+            _record(rec)
             records.append(store, rec)
             if rec["passed"]:
                 passed_so_far = sum(1 for r in records.load(store) if r.get("passed"))
@@ -788,6 +1004,13 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
                     waiting_on="orchestrator-review",
                 )
                 break
+            if rec["check_failed"] == "settings":
+                # A server set up differently from what the project expects is
+                # a fault of the set-up, not of the model. Passing the task to
+                # a more capable route would hide it and spend that route.
+                note = _handoff(project, task, "orchestrator", attempts)
+                outcome.update(state="handed_off", waiting_on="orchestrator", note=str(note), check_failed="settings")
+                break
             if rec["check_failed"] == "launch":
                 break
             # Work that passed its own tests and failed only a project-wide
@@ -802,7 +1025,6 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
         outcome.update(state="handed_off", waiting_on="jim", note=str(note),
                        check_failed=attempts[-1]["check_failed"] if attempts else "")
 
-    out = project.lw / "outcomes" / f"{task.id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(outcome, indent=1), encoding="utf-8")
     return outcome
@@ -836,9 +1058,12 @@ def _attempt(
 
     Returns:
         The attempt's record. A passing attempt leaves its work committed on
-        its branch. A failing attempt leaves a patch file and no branch.
+        its branch. A failing attempt leaves a patch file and no branch. An
+        attempt on a real local route also records the server's shared
+        settings as ``server_settings``, and one whose server differs from
+        the route's expected settings fails the check ``settings`` before any
+        worker starts.
     """
-    worktree = _make_worktree(project, task, name, base)
     rec = {
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "task": task.id,
@@ -848,7 +1073,18 @@ def _attempt(
         "passed": False,
         "check_failed": "",
         "detail": "",
+        # Whether the worker was pointed at library documentation, so that
+        # attempts with and without it can be compared.
+        "reference": bool(project.reference_files()),
     }
+    if route.local and route.command is None:
+        rec["server_settings"] = worker.server_settings(route.base_url)
+        wrong = worker.settings_mismatch(route.expect, rec["server_settings"])
+        if wrong:
+            detail = f"the server at {route.base_url} is not set up as the project expects: " + "; ".join(wrong)
+            rec.update(route=route.name, model=route.model, check_failed="settings", detail=detail)
+            return rec
+    worktree = _make_worktree(project, task, name, base)
     failed_before = [r for r in previous if r.get("check_failed") and r.get("route_attempt")]
     try:
         run = worker.run_worker(
@@ -902,12 +1138,42 @@ def _attempt(
     return rec
 
 
-def review_task(project: Project, task_id: str, verdict: str, note: str = "", defects: list[str] | None = None) -> dict:
-    """Records the orchestrator's verdict on a passed task (CHK-7).
+def _attempt_number(rec: dict) -> int:
+    """Returns an attempt's number, or zero for a record that was never started.
+
+    Records written before attempts carried their number are numbered from
+    the name of their branch or transcript.
+    """
+    if rec.get("n"):
+        return int(rec["n"])
+    for key in ("branch", "transcript", "patch"):
+        found = re.search(r"-a(\d+)(?:\.\w+)?$", rec.get(key) or "")
+        if found:
+            return int(found.group(1))
+    return 0
+
+
+def review_task(
+    project: Project,
+    task_id: str,
+    verdict: str,
+    note: str = "",
+    defects: list[str] | None = None,
+    attempt: int | None = None,
+    takeover: str | None = None,
+) -> dict:
+    """Records the orchestrator's verdict on a task's work (CHK-7).
 
     The verdict is stored with the task's outcome and appended to the review
     records, from which the escaped-defect rate is computed. A later verdict
     on the same task replaces the earlier one in the outcome and in the rate.
+
+    Three kinds of work can be reviewed. With neither ``attempt`` nor
+    ``takeover``, it is the attempt that passed in the task's latest run.
+    With ``attempt``, it is that passing attempt of any run, which is how
+    work is reviewed after a later run of the same task failed. With
+    ``takeover``, it is work the orchestrator finished itself after the
+    task was handed off.
 
     Args:
         project: The project's settings.
@@ -918,29 +1184,58 @@ def review_task(project: Project, task_id: str, verdict: str, note: str = "", de
         note: What the review found, in a sentence or two.
         defects: One entry per defect that passed every check and was found
             in review. None or an empty list means none was found.
+        attempt: Number of the passing attempt under review, as in its branch
+            name. None selects by the rules above.
+        takeover: Commit that holds the orchestrator's finished work, in any
+            form git resolves. None means the work is a worker's.
 
     Returns:
-        The review record.
+        The review record. Its ``route`` is ``orchestrator`` for a takeover.
 
     Raises:
         FileNotFoundError: The task has no outcome yet.
-        ValueError: The verdict is not one of the two words, or the task did
-            not pass its checks and so has nothing to review.
+        ValueError: The verdict is not one of the two words, both ``attempt``
+            and ``takeover`` are given, the named attempt does not exist or
+            did not pass, the takeover commit does not exist, or the task's
+            latest run did not pass and neither argument says what to review.
     """
     if verdict not in ("accept", "reject"):
         raise ValueError(f"verdict must be accept or reject, not {verdict!r}")
+    if attempt is not None and takeover is not None:
+        raise ValueError("give an attempt or a takeover commit, not both")
     path = project.lw / "outcomes" / f"{task_id}.json"
     outcome = json.loads(path.read_text(encoding="utf-8"))
-    if outcome.get("state") != "passed":
-        raise ValueError(f"task {task_id} did not pass its checks; there is no work to review")
+    passed = {_attempt_number(a): a for a in outcome["attempts"] if a.get("passed")}
+    started = len([a for a in outcome["attempts"] if a.get("route_attempt")])
+    level = outcome.get("review", "normal")
+    if takeover is not None:
+        try:
+            commit = _git(project.root, "rev-parse", "--verify", f"{takeover}^{{commit}}").strip()
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"takeover commit {takeover!r} does not exist in {project.root}") from exc
+        # Work that no check passed is always examined closely.
+        subject = {"route": "orchestrator", "branch": "", "commit": commit, "attempt": 0}
+        level = "close"
+    elif attempt is not None:
+        if attempt not in passed:
+            raise ValueError(f"task {task_id} has no passing attempt {attempt}; passing attempts: {sorted(passed) or 'none'}")
+        rec = passed[attempt]
+        subject = {"route": rec.get("route", ""), "branch": rec.get("branch", ""), "commit": rec.get("commit", ""), "attempt": attempt}
+    elif outcome.get("state") == "passed":
+        number = next((n for n, a in passed.items() if a.get("branch") == outcome.get("branch")), 0)
+        subject = {"route": outcome.get("route", ""), "branch": outcome.get("branch", ""), "commit": outcome.get("commit", ""),
+                   "attempt": number}
+    elif passed:
+        raise ValueError(f"the latest run of task {task_id} did not pass; name an earlier passing attempt with --attempt, one of {sorted(passed)}")
+    else:
+        raise ValueError(f"task {task_id} has no passing attempt; if you finished it yourself, name the commit with --takeover")
     review = {
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "task": task_id,
         "kind": outcome.get("kind", ""),
-        "route": outcome.get("route", ""),
-        "attempts": len([a for a in outcome["attempts"] if a.get("route_attempt")]),
-        "branch": outcome.get("branch", ""),
-        "level": outcome.get("review", "normal"),
+        **subject,
+        "attempts": started,
+        "level": level,
         "verdict": verdict,
         "defects": list(defects or []),
         "note": note,
@@ -949,11 +1244,55 @@ def review_task(project: Project, task_id: str, verdict: str, note: str = "", de
         verdict=verdict,
         review_note=note,
         defects=review["defects"],
+        reviewed=subject,
         waiting_on="merge" if verdict == "accept" else "orchestrator",
     )
     path.write_text(json.dumps(outcome, indent=1), encoding="utf-8")
     records.append(project.lw / "records" / "reviews.jsonl", review)
     return review
+
+
+def build_reference(project: Project) -> list[tuple[str, int, str]]:
+    """Builds the documentation of the project's libraries that workers are pointed at.
+
+    The project's ``reference`` commands run one after another in the main
+    checkout, confined like a gate command, and write into the reference
+    directory, which is emptied first. The run stops at the first command
+    that fails.
+
+    Args:
+        project: The project's settings.
+
+    Returns:
+        One entry per command that ran: the command, its exit status and the
+        end of its output. A command over the gate time limit has status 124.
+    """
+    target = project.reference_dir
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    # Generated files: kept out of the project's history whatever the
+    # project's own ignore rules say.
+    (target / ".gitignore").write_text("*\n", encoding="utf-8")
+    # The supervisor's own directory is on the module path, so a command can
+    # run the converter as `python3 -m lw.apidoc`.
+    here = str(Path(__file__).resolve().parent.parent)
+    env = {**os.environ, "LW_REFERENCE_DIR": str(target),
+           "PYTHONPATH": os.pathsep.join(filter(None, [here, os.environ.get("PYTHONPATH", "")]))}
+    results = []
+    for command in project.reference:
+        cmd = ["sh", "-c", command]
+        if sandbox.available():
+            cmd = sandbox.wrap(cmd, project.writable(project.root), project.root, project.hidden_paths(project.root))
+        try:
+            done = subprocess.run(cmd, cwd=project.root, env=env, capture_output=True, text=True,
+                                  timeout=project.bound("gate_timeout_s"), check=False)
+            code, output = done.returncode, done.stdout + done.stderr
+        except subprocess.TimeoutExpired as exc:
+            code, output = 124, f"timed out after {exc.timeout} s"
+        results.append((command, code, _tail(output, 15)))
+        if code != 0:
+            break
+    return results
 
 
 def reviews_report(project: Project) -> str:
@@ -995,7 +1334,7 @@ def init_project(root: Path) -> None:
     (lw / "tasks").mkdir(parents=True, exist_ok=True)
     if not (lw / "project.toml").exists():
         (lw / "project.toml").write_text(_PROJECT_TEMPLATE, encoding="utf-8")
-    (lw / ".gitignore").write_text("worktrees/\nrecords/\noutcomes/\nruns/\ninbox/\n", encoding="utf-8")
+    (lw / ".gitignore").write_text("worktrees/\nrecords/\noutcomes/\nruns/\ninbox/\nreference/\n", encoding="utf-8")
     project = load_project(root)
     base = _git(project.root, "rev-parse", "HEAD").strip()
     record = baseline(project, base)
@@ -1012,8 +1351,9 @@ def main(argv: list[str] | None = None) -> int:
             process's own arguments.
 
     Returns:
-        The process exit status: zero when every task given to ``run`` passed
-        and for the other commands, one otherwise.
+        The process exit status. It is one when a task given to ``run`` did
+        not pass, when ``review`` refused the verdict, and when a
+        ``reference`` command failed or none is set. Otherwise it is zero.
     """
     ap = argparse.ArgumentParser(prog="lw.supervisor", description="Run coding tasks on checked workers.")
     ap.add_argument("--project", type=Path, default=Path.cwd(), help="the project's main checkout")
@@ -1027,6 +1367,9 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("verdict", choices=["accept", "reject"])
     review.add_argument("--note", default="", help="what the review found")
     review.add_argument("--defect", action="append", default=[], help="one defect that passed every check; repeatable")
+    review.add_argument("--attempt", type=int, help="number of the passing attempt under review, when it is not the latest run's")
+    review.add_argument("--takeover", metavar="COMMIT", help="review work the orchestrator finished itself, held by this commit")
+    sub.add_parser("reference", help="build the library documentation workers are pointed at")
     sub.add_parser("reviews", help="print the review log and the escaped-defect count")
     sub.add_parser("status", help="list task outcomes")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
@@ -1054,9 +1397,25 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{task_id}: handed off to {outcome['waiting_on']}; last failed check: {last.get('check_failed')}")
         return 0 if ok else 1
     if args.cmd == "review":
-        review = review_task(project, args.task, args.verdict, args.note, args.defect)
+        try:
+            review = review_task(project, args.task, args.verdict, args.note, args.defect, args.attempt, args.takeover)
+        except ValueError as exc:
+            print(f"lw review: {exc}", file=sys.stderr)
+            return 1
         print(f"{args.task}: {review['verdict']}, {len(review['defects'])} defects recorded")
         return 0
+    if args.cmd == "reference":
+        if not project.reference:
+            print("lw reference: the project settings list no `reference` commands", file=sys.stderr)
+            return 1
+        failed = False
+        for command, code, output in build_reference(project):
+            print(f"$ {command}\n[exit {code}]")
+            if code != 0:
+                failed = True
+                print(output)
+        print(f"{len(project.reference_files())} files in {project.reference_dir}")
+        return 1 if failed else 0
     if args.cmd == "reviews":
         print(reviews_report(project))
         return 0
