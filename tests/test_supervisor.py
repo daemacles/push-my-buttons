@@ -523,3 +523,15 @@ def test_failing_reference_command_is_reported(project, capsys):
     assert supervisor.main(["--project", str(project.root), "reference"]) == 1
     out = capsys.readouterr().out
     assert "[exit 3]" in out and "broken" in out and "never" not in out
+
+
+def test_route_order_can_be_set_for_one_run(project, capsys):
+    project_file = project.lw / "project.toml"
+    project_file.write_text('routes = ["good", "jim"]\nattempts_per_route = 1\n[fake_routes]\n'
+                            + "".join(f"{m} = {json.dumps([*FAKE, m])}\n" for m in ("good", "bad")))
+    # The project would pass the task on its first route; this run measures another route alone.
+    assert supervisor.main(["--project", str(project.root), "run", "--routes", "bad,jim", "fix-sub"]) == 1
+    outcome = json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())
+    assert [a["route"] for a in outcome["attempts"]] == ["bad"] and outcome["waiting_on"] == "jim"
+    assert supervisor.main(["--project", str(project.root), "run", "fix-sub"]) == 0
+    capsys.readouterr()

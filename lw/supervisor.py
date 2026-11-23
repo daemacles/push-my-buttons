@@ -30,7 +30,7 @@ and is never merged by this program.
 
 Usage:
     python3 -m lw.supervisor --project DIR init
-    python3 -m lw.supervisor --project DIR run [--base REV] TASK_ID [TASK_ID ...]
+    python3 -m lw.supervisor --project DIR run [--base REV] [--routes R,R,...] TASK_ID [TASK_ID ...]
     python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect TEXT ...]
                                                   [--attempt N | --takeover COMMIT]
     python3 -m lw.supervisor --project DIR reference
@@ -898,7 +898,7 @@ def _highest_attempt(project: Project, task_id: str, earlier: list[dict]) -> int
     return max(used, default=0)
 
 
-def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
+def run_task(project: Project, task_id: str, base: str | None = None, routes: list[str] | None = None) -> dict:
     """Takes one task through its routes until it passes or reaches a hand-off.
 
     A task may be run more than once. Each call is one run. A later run keeps
@@ -910,6 +910,10 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
         task_id: The task's name.
         base: Commit every attempt starts from. None takes the commit the
             main checkout has checked out when this call begins.
+        routes: Route order for this run only, in place of the task's and
+            the project's. It is how one model is measured on a task without
+            a more capable route taking the task over. None uses the task's
+            order, or else the project's.
 
     Returns:
         The task's outcome, which is also written to the outcomes directory.
@@ -960,7 +964,7 @@ def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
         attempts.append(rec)
         outcome["attempts"] = earlier + attempts
 
-    for route_name in task.routes or project.routes:
+    for route_name in routes or task.routes or project.routes:
         if route_name in HANDOFF_ROUTES:
             note = _handoff(project, task, route_name, attempts)
             outcome.update(
@@ -1362,6 +1366,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run tasks one after another")
     run.add_argument("tasks", nargs="+")
     run.add_argument("--base", help="commit every attempt starts from; default: the main checkout's current commit")
+    run.add_argument("--routes", help="route order for this run only, separated by commas, in place of the task's and the project's")
     review = sub.add_parser("review", help="record the verdict of a review of passed work")
     review.add_argument("task")
     review.add_argument("verdict", choices=["accept", "reject"])
@@ -1388,7 +1393,7 @@ def main(argv: list[str] | None = None) -> int:
         # even if the main checkout moves while the run is in progress.
         base = _git(project.root, "rev-parse", args.base or "HEAD").strip()
         for task_id in args.tasks:
-            outcome = run_task(project, task_id, base)
+            outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
             last = outcome["attempts"][-1] if outcome["attempts"] else {}
             if outcome["state"] == "passed":
                 print(f"{task_id}: passed on {outcome['route']} -> {outcome['branch']} (review: {outcome['review']})")

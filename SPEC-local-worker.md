@@ -386,6 +386,7 @@ The acceptance and regression commands run inside the same sandbox, because they
 - Each worker route gets a set number of attempts, given by `attempts_per_route`. A route gets one more when an attempt failed only `project_gate`.
 - The next attempt's prompt carries the name of the failed check and its output (CHK-6).
 - Reaching `orchestrator` or `jim` ends the run. The supervisor writes a note into `.lw/inbox/` in the form DOC-3 requires: what is needed from the reader, the part of this appendix concerned, what was tried, and the files to open first, followed by the goal and each attempt's output. For `jim` it also raises a desktop notification.
+- `lw run --routes R,R,...` sets the route order for one run, in place of the task's and the project's. It is how one model is measured on a task without a more capable route taking the task over.
 - A task can be run again. The new run continues the attempt numbers, so the earlier run's transcripts, patches and branches stay, and the outcome file lists the attempts of every run with the number of their run. A worker is told only about failures of its own run.
 
 **Records and routing**
