@@ -1,0 +1,19 @@
+{
+ "data_dir": "/mnt/win_f/llms/Strata-data",
+ "installs": [
+  "/mnt/win_f/llms/Strata/terminal"
+ ],
+ "data_dir_at": 1795171419.6948824,
+ "calibration": {
+  "NVIDIA RTX 4000 Ada Generation + NVIDIA RTX 4000 Ada Generation + NVIDIA GeForce RTX 4090|64GB|Intel(R) Xeon(R) Platinum 8168 CPU @ 2.70GHz|278GB|qwen3.8-flash-next-unsloth-q8_0|131072|text": {
+   "settings": {
+    "--adapt-every": "1",
+    "--adapt-swaps": "80",
+    "--adapt-decay": "0.97"
+   },
+   "env": {},
+   "tok_s": 40.3,
+   "date": "2026-11-20"
+  }
+ }
+}

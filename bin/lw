@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs the supervisor from any directory: bin/lw --project DIR run TASK ...
+# The current directory is the project unless --project names another.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m lw.supervisor "$@"

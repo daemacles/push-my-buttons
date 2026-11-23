@@ -1,0 +1,1076 @@
+"""Runs written coding tasks on workers and decides, by fixed checks, whether each is done.
+
+The supervisor is the deterministic layer between the orchestrator and the
+workers. The orchestrator writes a task file and calls this program. The
+supervisor gives the task to a worker in an isolated copy of the project,
+applies the task's checks, and moves a failed task to the next more capable
+route. It contains no model: every decision here is a command's exit status,
+a path comparison or a counter.
+
+Each project keeps its supervisor data in a ``.lw`` directory at its root:
+
+    .lw/project.toml          gate commands, protected paths, bounds, routes
+    .lw/rules.md              optional rules given to every worker, when the
+                              settings name it as ``rules_file``
+    .lw/tasks/<id>.toml       one task: goal, allowed paths, acceptance commands
+    .lw/tasks/<id>.files/     optional files laid over the working copy, such
+                              as acceptance tests written by the orchestrator
+    .lw/outcomes/<id>.json    the task's outcome, readable without a transcript
+    .lw/records/attempts.jsonl  one line per attempt, for routing decisions
+    .lw/records/reviews.jsonl   one line per review verdict by the orchestrator
+    .lw/inbox/<who>/<id>.md   hand-off notes for the orchestrator or the user
+    .lw/runs/<id>/            transcripts, gate output and failed patches
+    .lw/worktrees/            working copies of tasks in flight
+
+A task's working copy is a git worktree, a second checkout that shares the
+project's history. Passing work is committed to a branch named after the task
+and is never merged by this program.
+
+Usage:
+    python3 -m lw.supervisor --project DIR init
+    python3 -m lw.supervisor --project DIR run [--base REV] TASK_ID [TASK_ID ...]
+    python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect TEXT ...]
+    python3 -m lw.supervisor --project DIR reviews
+    python3 -m lw.supervisor --project DIR status
+    python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import fnmatch
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from lw import records, sandbox, worker
+
+# Routes that are a person or the orchestrator session, not a worker process.
+# A task that reaches one of them stops and waits there.
+HANDOFF_ROUTES = ("orchestrator", "jim")
+
+# Claude model aliases accepted as worker routes.
+CLAUDE_ROUTES = ("haiku", "sonnet")
+
+_PROJECT_TEMPLATE = """\
+# Supervisor settings for this project. Workers cannot change this file.
+
+# Commands that must not get worse. Each runs in the task's working copy.
+regression = []
+
+# Paths no worker may change, as glob patterns relative to the project root.
+# The .lw directory is always protected.
+protected = []
+
+# Directories outside the working copy that workers and gate commands may
+# also write, such as a build tool's download cache. A leading ~ is the home
+# directory. Example: ["~/.cargo"]
+tool_dirs = []
+
+# Paths workers and gate commands must not read. Inside the sandbox they
+# appear empty, and an attempt whose worker names one in a tool call fails.
+# A relative path is taken from the project root.
+hidden = []
+
+# A file, relative to the project root, whose text is added to every worker's
+# prompt. Workers do not load the project's own instruction files.
+rules_file = ""
+
+# Routes tried in order. "orchestrator" and "jim" are hand-offs, not workers.
+routes = ["local", "sonnet", "orchestrator", "jim"]
+attempts_per_route = 2
+
+# Tools a worker may use without asking.
+allowed_tools = ["Read", "Edit", "Write", "Grep", "Glob", "Bash"]
+
+# A line of gate output that matches this pattern names one failing test.
+fail_line = "^(FAILED|ERROR) "
+
+[bounds]
+max_turns = 40
+timeout_s = 1800
+# Turns without a change to the working copy that stop a worker. The design
+# starting value of 8 stopped workers that were still reading code
+# (RESULTS-2026-11-22.md, section D3), so the template starts higher.
+stall_turns = 15
+repeat_calls = 3
+# Seconds without any output from a worker that stop it as hung. Zero turns
+# the check off.
+idle_s = 600
+max_changed_lines = 400
+gate_timeout_s = 900
+
+[gates]
+# Commands every task must pass, run after the task's own acceptance commands.
+acceptance = []
+
+[routing]
+# A route is skipped for a kind of task when its first-pass yield over its
+# last `window` tasks of that kind is below `min_yield`.
+window = 10
+min_yield = 0.5
+# One passed task in this many is marked for close review.
+close_review_every = 5
+# Extra attempts a route gets when a task's own acceptance commands passed and
+# only a project-wide gate command failed.
+gate_retries = 1
+
+[local]
+base_url = "http://localhost:8080"
+model = "qwen3.8-flash-next-unsloth-q8_0"
+
+# Further locally served models, each usable as a route under its own name:
+# [models.fast]
+# base_url = "http://localhost:8082"
+# model = "qwen3.6-35b-a3b-ud-q4_k_xl"
+"""
+
+
+@dataclass
+class Project:
+    """A project's supervisor settings, read once from its main checkout.
+
+    Attributes:
+        root: The project's main checkout.
+        regression: Commands whose failures must not grow.
+        protected: Glob patterns of paths no worker may change.
+        tool_dirs: Further directories workers and gates may write, such as
+            a build tool's cache. A leading ``~`` means the home directory.
+        hidden: Paths workers and gates must not read (SAFE-9). Relative
+            entries are taken from the project root.
+        rules_file: Project-relative path of a text added to every worker's
+            prompt, or an empty string for none.
+        gates: Project-wide gate commands by group. ``acceptance`` lists
+            commands every task must pass.
+        routes: Route names in escalation order.
+        attempts_per_route: Attempts a worker route gets before escalation.
+        allowed_tools: Tool rules given to every worker.
+        fail_line: Pattern that marks one failing test in gate output.
+        bounds: Limits on a worker run and on gate commands, by name.
+        routing: Thresholds for skipping routes and sampling reviews, by name.
+        local: Address and model id of the local model server.
+        models: Further locally served models by route name, each with an
+            address and a model id.
+        fake_routes: Stand-in worker commands by route name. Tests set these.
+    """
+
+    root: Path
+    regression: list[str] = field(default_factory=list)
+    protected: list[str] = field(default_factory=list)
+    tool_dirs: list[str] = field(default_factory=list)
+    hidden: list[str] = field(default_factory=list)
+    rules_file: str = ""
+    gates: dict = field(default_factory=dict)
+    routes: list[str] = field(default_factory=lambda: ["local", "sonnet", "orchestrator", "jim"])
+    attempts_per_route: int = 2
+    allowed_tools: list[str] = field(default_factory=lambda: ["Read", "Edit", "Write", "Grep", "Glob", "Bash"])
+    fail_line: str = "^(FAILED|ERROR) "
+    bounds: dict = field(default_factory=dict)
+    routing: dict = field(default_factory=dict)
+    local: dict = field(default_factory=dict)
+    models: dict = field(default_factory=dict)
+    fake_routes: dict = field(default_factory=dict)
+
+    @property
+    def lw(self) -> Path:
+        """The project's supervisor data directory."""
+        return self.root / ".lw"
+
+    def bound(self, name: str) -> float:
+        """Returns one limit by name, falling back to the design starting value."""
+        defaults = {
+            "max_turns": 40,
+            "timeout_s": 1800,
+            "stall_turns": 8,
+            "repeat_calls": 3,
+            "idle_s": 0,
+            "max_changed_lines": 400,
+            "gate_timeout_s": 900,
+        }
+        return self.bounds.get(name, defaults[name])
+
+    @property
+    def gate_commands(self) -> list[str]:
+        """The commands every task must pass besides its own."""
+        return list(self.gates.get("acceptance", []))
+
+    def rules(self) -> str:
+        """Returns the text of the project's rules file, or an empty string when none is set.
+
+        Raises:
+            FileNotFoundError: The settings name a rules file that does not exist.
+        """
+        if not self.rules_file:
+            return ""
+        return (self.root / self.rules_file).read_text(encoding="utf-8").strip()
+
+    def writable(self, worktree: Path) -> list[Path]:
+        """Lists what a worker or gate may write for an attempt in ``worktree``."""
+        return [worktree, *(Path(d).expanduser() for d in self.tool_dirs)]
+
+    def hidden_paths(self, worktree: Path) -> list[Path]:
+        """Lists the paths to hide from a worker or gate running in ``worktree``.
+
+        A relative entry is hidden both in the main checkout and in the
+        working copy, since the working copy holds the same files.
+        """
+        out: list[Path] = []
+        for entry in self.hidden:
+            path = Path(entry).expanduser()
+            out += [path] if path.is_absolute() else [self.root / path, worktree / path]
+        return out
+
+
+@dataclass
+class Task:
+    """One task as fixed in writing before any worker starts (CHK-1).
+
+    Attributes:
+        id: The task's name, which is also its file name.
+        kind: The kind of task, used to group routing statistics.
+        goal: What the change must achieve, in prose.
+        allowed: Glob patterns of the paths the task may change.
+        acceptance: Commands that must exit zero for the task to be done.
+        protected: Further glob patterns the worker must not change, such as
+            the task's acceptance tests.
+        overlay: Directory of files laid over the working copy, or None. Its
+            files are protected automatically.
+        routes: Route order for this task, or an empty list for the project's.
+        digest: Hash of the task file, its overlay, the project's rules text
+            and the project-wide gate commands, stored with every attempt so
+            a later change to any of them is visible.
+    """
+
+    id: str
+    kind: str
+    goal: str
+    allowed: list[str]
+    acceptance: list[str]
+    protected: list[str]
+    overlay: Path | None
+    routes: list[str]
+    digest: str
+
+
+def load_project(root: Path) -> Project:
+    """Reads a project's supervisor settings.
+
+    Args:
+        root: The project's main checkout.
+
+    Returns:
+        The settings. A project without a settings file gets the defaults.
+    """
+    project = Project(root=root.resolve())
+    path = project.lw / "project.toml"
+    if path.exists():
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        for key in ("regression", "protected", "tool_dirs", "hidden", "rules_file", "gates",
+                    "routes", "attempts_per_route", "allowed_tools", "fail_line"):
+            if key in data:
+                setattr(project, key, data[key])
+        project.bounds = data.get("bounds", {})
+        project.routing = data.get("routing", {})
+        project.local = data.get("local", {})
+        project.models = data.get("models", {})
+        project.fake_routes = data.get("fake_routes", {})
+    return project
+
+
+def load_task(project: Project, task_id: str) -> Task:
+    """Reads one task file from the project's main checkout.
+
+    Args:
+        project: The project the task belongs to.
+        task_id: The task's name.
+
+    Returns:
+        The task.
+
+    Raises:
+        FileNotFoundError: The task file does not exist.
+        ValueError: The task lacks a goal, allowed paths or acceptance commands.
+    """
+    path = project.lw / "tasks" / f"{task_id}.toml"
+    raw = path.read_bytes()
+    data = tomllib.loads(raw.decode("utf-8"))
+    for key in ("goal", "allowed", "acceptance"):
+        if not data.get(key):
+            raise ValueError(f"task {task_id}: '{key}' is required and must not be empty")
+    overlay = project.lw / "tasks" / f"{task_id}.files"
+    digest = hashlib.sha256(raw)
+    if overlay.is_dir():
+        for f in sorted(p for p in overlay.rglob("*") if p.is_file()):
+            digest.update(str(f.relative_to(overlay)).encode())
+            digest.update(f.read_bytes())
+    digest.update(project.rules().encode())
+    digest.update("\n".join(project.gate_commands).encode())
+    return Task(
+        id=task_id,
+        kind=data.get("kind", "general"),
+        goal=data["goal"].strip(),
+        allowed=list(data["allowed"]),
+        acceptance=list(data["acceptance"]),
+        protected=list(data.get("protected", [])),
+        overlay=overlay if overlay.is_dir() else None,
+        routes=list(data.get("routes", [])),
+        digest=digest.hexdigest()[:16],
+    )
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> str:
+    """Runs a git command and returns what it printed.
+
+    Raises:
+        subprocess.CalledProcessError: The command failed and ``check`` is true.
+    """
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=check).stdout
+
+
+def _matches(path: str, patterns: list[str]) -> bool:
+    """Decides whether a project-relative path matches any of the glob patterns.
+
+    A star in a pattern also matches directory separators, so ``src/*`` covers
+    every depth below ``src``.
+    """
+    return any(fnmatch.fnmatch(path, pat) for pat in patterns)
+
+
+def _overlay_files(task: Task) -> dict[str, bytes]:
+    """Returns the task's overlay as a map from project-relative path to content."""
+    if task.overlay is None:
+        return {}
+    return {
+        str(f.relative_to(task.overlay)): f.read_bytes()
+        for f in sorted(task.overlay.rglob("*"))
+        if f.is_file()
+    }
+
+
+def _make_worktree(project: Project, task: Task, name: str, base: str) -> Path:
+    """Creates a fresh working copy of the project for one attempt.
+
+    Args:
+        project: The project to copy.
+        task: The task whose overlay files are laid over the copy.
+        name: Directory and branch suffix of the copy.
+        base: Commit the copy starts from.
+
+    Returns:
+        The working copy's path. Its branch is ``lw/<name>``.
+    """
+    path = project.lw / "worktrees" / name
+    if path.exists():
+        _git(project.root, "worktree", "remove", "--force", str(path), check=False)
+        shutil.rmtree(path, ignore_errors=True)
+    _git(project.root, "branch", "-D", f"lw/{name}", check=False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _git(project.root, "worktree", "add", "-q", "-b", f"lw/{name}", str(path), base)
+    for rel, content in _overlay_files(task).items():
+        target = path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    return path
+
+
+def _drop_worktree(project: Project, name: str, keep_branch: bool) -> None:
+    """Removes an attempt's working copy and, unless asked to keep it, its branch."""
+    path = project.lw / "worktrees" / name
+    _git(project.root, "worktree", "remove", "--force", str(path), check=False)
+    shutil.rmtree(path, ignore_errors=True)
+    _git(project.root, "worktree", "prune", check=False)
+    if not keep_branch:
+        _git(project.root, "branch", "-D", f"lw/{name}", check=False)
+
+
+def _changed_paths(worktree: Path) -> list[str]:
+    """Lists the project-relative paths that differ from the working copy's base commit.
+
+    Files that the project's ignore rules cover are left out.
+    """
+    out = _git(worktree, "status", "--porcelain", "-uall", "--no-renames")
+    return sorted({line[3:].strip().strip('"') for line in out.splitlines() if line.strip()})
+
+
+def _changed_lines(worktree: Path, skip: set[str]) -> int:
+    """Counts added plus removed lines against the base commit.
+
+    Args:
+        worktree: The attempt's working copy.
+        skip: Project-relative paths left out of the count, such as overlay files.
+
+    Returns:
+        The number of changed lines. Every line of a new file counts as added.
+    """
+    total = 0
+    for line in _git(worktree, "diff", "HEAD", "--numstat").splitlines():
+        added, removed, path = line.split("\t", 2)
+        if path not in skip and added != "-":
+            total += int(added) + int(removed)
+    for path in _git(worktree, "ls-files", "--others", "--exclude-standard").splitlines():
+        if path in skip:
+            continue
+        try:
+            total += len((worktree / path).read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            continue
+    return total
+
+
+def _run_gate(project: Project, worktree: Path, command: str) -> tuple[int, str]:
+    """Runs one gate command confined to the working copy.
+
+    Args:
+        project: The project, for the gate time limit.
+        worktree: The working copy the command runs in and may write to.
+        command: A shell command line.
+
+    Returns:
+        The exit status and the combined output. A command that exceeds the
+        time limit yields status 124.
+    """
+    cmd = ["sh", "-c", command]
+    if sandbox.available():
+        cmd = sandbox.wrap(cmd, project.writable(worktree), worktree, project.hidden_paths(worktree))
+    try:
+        done = subprocess.run(
+            cmd,
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+            timeout=project.bound("gate_timeout_s"),
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"gate timed out after {exc.timeout} s"
+    return done.returncode, done.stdout + done.stderr
+
+
+def _failing_lines(project: Project, output: str) -> set[str]:
+    """Picks out the lines of gate output that each name one failing test."""
+    pattern = re.compile(project.fail_line)
+    return {line.strip() for line in output.splitlines() if pattern.search(line)}
+
+
+def baseline(project: Project, base: str) -> dict:
+    """Records how the project's regression commands behave before any task changes it.
+
+    The result is cached per commit, so the commands run once per base commit.
+
+    Args:
+        project: The project to measure.
+        base: The commit to measure.
+
+    Returns:
+        A map from each regression command to its exit status and its failing
+        lines at that commit.
+    """
+    cache = project.lw / "records" / f"baseline-{base[:12]}.json"
+    if cache.exists():
+        return json.loads(cache.read_text(encoding="utf-8"))
+    result: dict = {}
+    if project.regression:
+        name = f"baseline-{base[:12]}"
+        path = project.lw / "worktrees" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _git(project.root, "worktree", "add", "-q", "--detach", str(path), base)
+        try:
+            for command in project.regression:
+                code, output = _run_gate(project, path, command)
+                result[command] = {"exit": code, "failing": sorted(_failing_lines(project, output))}
+        finally:
+            _git(project.root, "worktree", "remove", "--force", str(path), check=False)
+            _git(project.root, "worktree", "prune", check=False)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    return result
+
+
+def check_attempt(project: Project, task: Task, worktree: Path, base_record: dict, log_dir: Path) -> tuple[str, str]:
+    """Applies the task's checks to an attempt's working copy (CHK-2).
+
+    The checks run in a fixed order and stop at the first failure. Protected
+    files are compared before any gate command runs, and overlay files are
+    put back first, so a worker cannot pass by changing its own tests.
+
+    Args:
+        project: The project's settings.
+        task: The task being checked.
+        worktree: The attempt's working copy, after the worker ended.
+        base_record: The regression baseline from `baseline`.
+        log_dir: Directory that receives each gate command's full output.
+
+    Returns:
+        The name of the failed check and a short detail, or two empty strings
+        when every check passed. The check names are ``protected_paths``,
+        ``allowed_paths``, ``no_change``, ``diff_size``, ``acceptance``,
+        ``project_gate`` and ``regression``.
+    """
+    overlay = _overlay_files(task)
+    changed = _changed_paths(worktree)
+
+    # 1. Protected paths: overlay files must be byte-identical, and nothing
+    #    else that is protected may differ from the base commit.
+    tampered = [rel for rel, content in overlay.items() if not (worktree / rel).is_file() or (worktree / rel).read_bytes() != content]
+    protected = [".lw/*", *project.protected, *task.protected]
+    tampered += [p for p in changed if p not in overlay and _matches(p, protected)]
+    if tampered:
+        return "protected_paths", "changed protected files: " + ", ".join(sorted(set(tampered))[:10])
+
+    # 2. Allowed paths: every other change must fall inside the task's list.
+    work = [p for p in changed if p not in overlay]
+    outside = [p for p in work if not _matches(p, task.allowed)]
+    if outside:
+        return "allowed_paths", "changed outside the allowed paths: " + ", ".join(outside[:10])
+    if not work:
+        return "no_change", "the worker changed nothing"
+
+    # 3. Size of the change.
+    lines = _changed_lines(worktree, set(overlay))
+    if lines > project.bound("max_changed_lines"):
+        return "diff_size", f"{lines} changed lines exceed the limit"
+
+    # 4. Acceptance commands must exit zero.
+    log_dir.mkdir(parents=True, exist_ok=True)
+    for i, command in enumerate(task.acceptance, 1):
+        code, output = _run_gate(project, worktree, command)
+        (log_dir / f"acceptance-{i}.log").write_text(f"$ {command}\n[exit {code}]\n{output}", encoding="utf-8")
+        if code != 0:
+            return "acceptance", f"`{command}` exited {code}\n{_tail(output)}"
+
+    # 5. Project-wide gate commands. They have their own check name so that a
+    #    task whose own tests pass and whose only fault is here can be retried.
+    for i, command in enumerate(project.gate_commands, 1):
+        code, output = _run_gate(project, worktree, command)
+        (log_dir / f"gate-{i}.log").write_text(f"$ {command}\n[exit {code}]\n{output}", encoding="utf-8")
+        if code != 0:
+            return "project_gate", f"`{command}` exited {code}\n{_tail(output)}"
+
+    # 6. Regression commands may fail only in ways the baseline already failed.
+    for i, command in enumerate(project.regression, 1):
+        code, output = _run_gate(project, worktree, command)
+        (log_dir / f"regression-{i}.log").write_text(f"$ {command}\n[exit {code}]\n{output}", encoding="utf-8")
+        if code == 0:
+            continue
+        before = base_record.get(command, {"exit": 0, "failing": []})
+        new = _failing_lines(project, output) - set(before["failing"])
+        if before["exit"] == 0 or new:
+            shown = "\n".join(sorted(new)[:20]) or _tail(output)
+            return "regression", f"`{command}` has failures absent from the baseline\n{shown}"
+    return "", ""
+
+
+def _tail(text: str, lines: int = 40) -> str:
+    """Returns the last lines of a text, which is where test tools put their summary."""
+    return "\n".join(text.strip().splitlines()[-lines:])
+
+
+def _prompt(project: Project, task: Task, previous: list[dict]) -> str:
+    """Writes the text a worker receives for an attempt.
+
+    Args:
+        project: The project, for its rules text and project-wide gates.
+        task: The task.
+        previous: Records of earlier failed attempts, oldest first. Their
+            failed check and detail are passed on so the next route starts
+            with the failure output (CHK-6).
+
+    Returns:
+        The prompt.
+    """
+    parts = [
+        f"Task {task.id}",
+        "",
+        task.goal,
+        "",
+        "Rules:",
+        "- Work only in the current directory. It is your own copy of the project.",
+        "- You may change only these paths: " + ", ".join(task.allowed),
+        "- Do not change the tests or checks listed below, and nothing under .lw/.",
+        "- Do not commit. The supervisor commits passing work.",
+        "- The task is done only when these commands exit zero:",
+        *[f"    {c}" for c in [*task.acceptance, *project.gate_commands]],
+        "- Run them yourself before you finish, and stop once they pass.",
+    ]
+    rules = project.rules()
+    if rules:
+        parts += ["", "Project rules:", rules]
+    if previous:
+        parts += ["", "Earlier attempts at this task failed. Their results:"]
+        for rec in previous[-3:]:
+            parts += [f"- route {rec['route']}, check `{rec['check_failed']}`:", _indent(rec.get("detail", ""))]
+    return "\n".join(parts)
+
+
+def _indent(text: str) -> str:
+    """Indents every line of a text by four spaces."""
+    return "\n".join("    " + line for line in text.splitlines())
+
+
+def _route(project: Project, name: str) -> worker.Route:
+    """Turns a route name into the launcher's description of that route.
+
+    Raises:
+        ValueError: The name is not a known worker route.
+    """
+    if name in project.fake_routes:
+        return worker.Route(name=name, model="fake", local=True, command=list(project.fake_routes[name]))
+    if name == "local":
+        return worker.local_route(
+            model=project.local.get("model", worker.LOCAL_MODEL_ID),
+            base_url=project.local.get("base_url", worker.LOCAL_BASE_URL),
+        )
+    if name in project.models:
+        entry = project.models[name]
+        return worker.local_route(model=entry["model"], base_url=entry["base_url"], name=name)
+    if name in CLAUDE_ROUTES:
+        return worker.Route(name=name, model=name, local=False)
+    raise ValueError(f"unknown route: {name}")
+
+
+def _handoff(project: Project, task: Task, who: str, attempts: list[dict]) -> Path:
+    """Writes the note that passes a task to the orchestrator or to the user.
+
+    Args:
+        project: The project.
+        task: The task being handed over.
+        who: The receiver, one of `HANDOFF_ROUTES`.
+        attempts: Every attempt so far, oldest first.
+
+    Returns:
+        The note's path. A desktop notification is also sent for the user
+        when the desktop offers one.
+    """
+    note = project.lw / "inbox" / who / f"{task.id}.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"# Task {task.id} needs {who}", "", "## Goal", "", task.goal, "", "## Attempts", ""]
+    for rec in attempts:
+        lines += [
+            f"### {rec['route']} attempt {rec['route_attempt']}: failed `{rec['check_failed']}`",
+            "",
+            "```",
+            rec.get("detail", ""),
+            "```",
+            f"Patch: {rec.get('patch', 'none')}  ",
+            f"Transcript: {rec.get('transcript', 'none')}",
+            "",
+        ]
+    note.write_text("\n".join(lines), encoding="utf-8")
+    if who == "jim" and shutil.which("notify-send"):
+        subprocess.run(
+            ["notify-send", "Coding task needs a decision", f"{task.id}: see {note}"],
+            check=False,
+            capture_output=True,
+        )
+    return note
+
+
+def _names_hidden(project: Project, transcript: Path) -> list[str]:
+    """Finds the hidden paths a worker named in its tool calls (SAFE-9).
+
+    Only what the worker asked a tool to do is searched, not what tools
+    printed back, so a hidden name that appears in a file the worker read
+    legitimately does not count.
+
+    Args:
+        project: The project, for its list of hidden paths.
+        transcript: The worker's event stream.
+
+    Returns:
+        The hidden entries whose full path or file name appears in a tool
+        call, in settings order. Empty when the project hides nothing.
+    """
+    if not project.hidden or not transcript.exists():
+        return []
+    needles = {entry: {str(Path(entry).expanduser()), Path(entry).name} for entry in project.hidden}
+    found: set[str] = set()
+    with open(transcript, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            message = event.get("message") if isinstance(event, dict) else None
+            if event.get("type") != "assistant" or not isinstance(message, dict):
+                continue
+            for block in message.get("content") or []:
+                if block.get("type") != "tool_use":
+                    continue
+                call = json.dumps(block.get("input"))
+                found |= {entry for entry, words in needles.items() if any(w and w in call for w in words)}
+    return [entry for entry in project.hidden if entry in found]
+
+
+def run_task(project: Project, task_id: str, base: str | None = None) -> dict:
+    """Takes one task through its routes until it passes or reaches a hand-off.
+
+    Args:
+        project: The project's settings.
+        task_id: The task's name.
+        base: Commit every attempt starts from. None takes the commit the
+            main checkout has checked out when this call begins.
+
+    Returns:
+        The task's outcome, which is also written to the outcomes directory.
+        Its ``state`` is ``passed`` or ``handed_off``. A passed task names its
+        branch and its review level. A handed-off task names who has it and
+        the check that failed last.
+
+    Raises:
+        FileNotFoundError: The task file does not exist.
+        ValueError: The task file is incomplete or names an unknown route.
+    """
+    task = load_task(project, task_id)
+    base = _git(project.root, "rev-parse", base or "HEAD").strip()
+    base_record = baseline(project, base)
+    store = project.lw / "records" / "attempts.jsonl"
+    run_dir = project.lw / "runs" / task.id
+    bounds = worker.Bounds(
+        max_turns=int(project.bound("max_turns")),
+        timeout_s=float(project.bound("timeout_s")),
+        stall_turns=int(project.bound("stall_turns")),
+        repeat_calls=int(project.bound("repeat_calls")),
+        idle_s=float(project.bound("idle_s")),
+    )
+    window = int(project.routing.get("window", 10))
+    min_yield = float(project.routing.get("min_yield", 0.5))
+
+    attempts: list[dict] = []
+    outcome = {"task": task.id, "kind": task.kind, "digest": task.digest, "base": base, "attempts": attempts}
+    n = 0
+    for route_name in task.routes or project.routes:
+        if route_name in HANDOFF_ROUTES:
+            note = _handoff(project, task, route_name, attempts)
+            outcome.update(
+                state="handed_off",
+                waiting_on=route_name,
+                note=str(note),
+                check_failed=attempts[-1]["check_failed"] if attempts else "",
+            )
+            break
+        route = _route(project, route_name)
+        # A route that keeps failing this kind of task is skipped (CHK-8).
+        fpy, count = records.first_pass_yield(store, route_name, task.kind, window)
+        if count >= window and fpy < min_yield:
+            attempts.append(
+                {"route": route_name, "route_attempt": 0, "passed": False, "check_failed": "route_skipped",
+                 "detail": f"first-pass yield {fpy:.0%} over the last {count} {task.kind} tasks"}
+            )
+            continue
+        limit = project.attempts_per_route
+        gate_retries = int(project.routing.get("gate_retries", 1))
+        route_attempt = 0
+        while route_attempt < limit:
+            route_attempt += 1
+            n += 1
+            name = f"{task.id}-a{n}"
+            rec = _attempt(project, task, route, route_attempt, name, base, base_record, bounds, run_dir, attempts)
+            attempts.append(rec)
+            records.append(store, rec)
+            if rec["passed"]:
+                passed_so_far = sum(1 for r in records.load(store) if r.get("passed"))
+                every = int(project.routing.get("close_review_every", 5))
+                outcome.update(
+                    state="passed",
+                    route=route_name,
+                    branch=rec["branch"],
+                    commit=rec["commit"],
+                    # Passing is not the same as correct: every passed task
+                    # waits for a comparison with its goal (CHK-7).
+                    review="close" if every and passed_so_far % every == 0 else "normal",
+                    waiting_on="orchestrator-review",
+                )
+                break
+            if rec["check_failed"] == "launch":
+                break
+            # Work that passed its own tests and failed only a project-wide
+            # gate is close to done, so the same route gets another try.
+            if rec["check_failed"] == "project_gate" and gate_retries > 0:
+                gate_retries -= 1
+                limit += 1
+        if outcome.get("state"):
+            break
+    else:
+        note = _handoff(project, task, "jim", attempts)
+        outcome.update(state="handed_off", waiting_on="jim", note=str(note),
+                       check_failed=attempts[-1]["check_failed"] if attempts else "")
+
+    out = project.lw / "outcomes" / f"{task.id}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(outcome, indent=1), encoding="utf-8")
+    return outcome
+
+
+def _attempt(
+    project: Project,
+    task: Task,
+    route: worker.Route,
+    route_attempt: int,
+    name: str,
+    base: str,
+    base_record: dict,
+    bounds: worker.Bounds,
+    run_dir: Path,
+    previous: list[dict],
+) -> dict:
+    """Runs one attempt: a fresh working copy, a worker, the checks, then cleanup.
+
+    Args:
+        project: The project's settings.
+        task: The task.
+        route: The worker route to use.
+        route_attempt: Which attempt on this route this is, counted from one.
+        name: Name of the attempt's working copy and branch.
+        base: Commit the attempt starts from.
+        base_record: The regression baseline at that commit.
+        bounds: Limits on the worker run.
+        run_dir: Directory for this task's transcripts, gate logs and patches.
+        previous: Earlier attempts, whose failures are passed to the worker.
+
+    Returns:
+        The attempt's record. A passing attempt leaves its work committed on
+        its branch. A failing attempt leaves a patch file and no branch.
+    """
+    worktree = _make_worktree(project, task, name, base)
+    rec = {
+        "date": datetime.datetime.now().isoformat(timespec="seconds"),
+        "task": task.id,
+        "kind": task.kind,
+        "digest": task.digest,
+        "route_attempt": route_attempt,
+        "passed": False,
+        "check_failed": "",
+        "detail": "",
+    }
+    failed_before = [r for r in previous if r.get("check_failed") and r.get("route_attempt")]
+    try:
+        run = worker.run_worker(
+            _prompt(project, task, failed_before),
+            worktree,
+            route,
+            run_dir / f"{name}.jsonl",
+            project.allowed_tools,
+            bounds,
+            writable=project.writable(worktree) if sandbox.available() else None,
+            hidden=project.hidden_paths(worktree),
+        )
+    except worker.ModelNotLoadedError as exc:
+        _drop_worktree(project, name, keep_branch=False)
+        rec.update(route=route.name, model=route.model, check_failed="launch", detail=str(exc))
+        return rec
+    rec.update(run.to_dict())
+    rec.pop("result_text", None)
+
+    # The checks decide, not how the worker ended. Measured on the local model:
+    # a worker often finishes the change and then idles until a bound stops it.
+    check, detail = check_attempt(project, task, worktree, base_record, run_dir / f"{name}-gates")
+    named = _names_hidden(project, run_dir / f"{name}.jsonl")
+    if named:
+        # This outranks every other result: work that may rest on a source the
+        # project put off limits is not accepted even when its tests pass.
+        check = "off_limits"
+        detail = "the worker named hidden paths in a tool call: " + ", ".join(named) + ". Report this attempt to the user."
+    elif check and run.stopped_by:
+        detail = f"the worker was stopped after {run.wall_s} s; its work then failed `{check}`: {detail}"
+        check = f"bound:{run.stopped_by}"
+    elif check and run.num_turns >= bounds.max_turns:
+        detail = f"(the worker used all {bounds.max_turns} turns)\n{detail}"
+
+    if check:
+        patch = run_dir / f"{name}.patch"
+        _git(worktree, "add", "-A", "-N", check=False)
+        patch.write_text(_git(worktree, "diff", "HEAD", check=False), encoding="utf-8")
+        _drop_worktree(project, name, keep_branch=False)
+        rec.update(check_failed=check, detail=detail, patch=str(patch))
+        return rec
+
+    _git(worktree, "add", "-A")
+    _git(
+        worktree, "-c", "user.name=lw-supervisor", "-c", "user.email=lw-supervisor@localhost",
+        "commit", "-q", "-m", f"{task.id}: work by route {route.name}, attempt {route_attempt}\n\nUnreviewed worker output. Task digest {task.digest}.",
+    )
+    commit = _git(worktree, "rev-parse", "HEAD").strip()
+    _drop_worktree(project, name, keep_branch=True)
+    rec.update(passed=True, branch=f"lw/{name}", commit=commit)
+    return rec
+
+
+def review_task(project: Project, task_id: str, verdict: str, note: str = "", defects: list[str] | None = None) -> dict:
+    """Records the orchestrator's verdict on a passed task (CHK-7).
+
+    The verdict is stored with the task's outcome and appended to the review
+    records, from which the escaped-defect rate is computed. A later verdict
+    on the same task replaces the earlier one in the outcome and in the rate.
+
+    Args:
+        project: The project's settings.
+        task_id: The task's name.
+        verdict: ``accept`` when the work is fit to merge, as written or
+            after the orchestrator's own corrections, or ``reject`` when it
+            is not merged.
+        note: What the review found, in a sentence or two.
+        defects: One entry per defect that passed every check and was found
+            in review. None or an empty list means none was found.
+
+    Returns:
+        The review record.
+
+    Raises:
+        FileNotFoundError: The task has no outcome yet.
+        ValueError: The verdict is not one of the two words, or the task did
+            not pass its checks and so has nothing to review.
+    """
+    if verdict not in ("accept", "reject"):
+        raise ValueError(f"verdict must be accept or reject, not {verdict!r}")
+    path = project.lw / "outcomes" / f"{task_id}.json"
+    outcome = json.loads(path.read_text(encoding="utf-8"))
+    if outcome.get("state") != "passed":
+        raise ValueError(f"task {task_id} did not pass its checks; there is no work to review")
+    review = {
+        "date": datetime.datetime.now().isoformat(timespec="seconds"),
+        "task": task_id,
+        "kind": outcome.get("kind", ""),
+        "route": outcome.get("route", ""),
+        "attempts": len([a for a in outcome["attempts"] if a.get("route_attempt")]),
+        "branch": outcome.get("branch", ""),
+        "level": outcome.get("review", "normal"),
+        "verdict": verdict,
+        "defects": list(defects or []),
+        "note": note,
+    }
+    outcome.update(
+        verdict=verdict,
+        review_note=note,
+        defects=review["defects"],
+        waiting_on="merge" if verdict == "accept" else "orchestrator",
+    )
+    path.write_text(json.dumps(outcome, indent=1), encoding="utf-8")
+    records.append(project.lw / "records" / "reviews.jsonl", review)
+    return review
+
+
+def reviews_report(project: Project) -> str:
+    """Writes the project's review log as a Markdown table with the escaped-defect rate.
+
+    Args:
+        project: The project's settings.
+
+    Returns:
+        The report. Each task appears once, with its latest verdict. The
+        closing line gives the share of reviewed tasks in which review found
+        at least one defect.
+    """
+    latest: dict[str, dict] = {}
+    for review in records.load(project.lw / "records" / "reviews.jsonl"):
+        latest[review["task"]] = review
+    lines = ["| Task | Route, attempts | Review | Verdict | Defects | Note |", "| --- | --- | --- | --- | --- | --- |"]
+    for task_id in sorted(latest):
+        r = latest[task_id]
+        defects = "<br>".join(r["defects"]) or "none"
+        lines.append(f"| {task_id} | {r['route']}, {r['attempts']} | {r['level']} | {r['verdict']} | {defects} | {r['note']} |")
+    flawed = sum(1 for r in latest.values() if r["defects"])
+    lines += ["", f"Reviewed tasks: {len(latest)}. With at least one defect that passed every check: {flawed}."]
+    return "\n".join(lines)
+
+
+def init_project(root: Path) -> None:
+    """Prepares a project directory for the supervisor in one step.
+
+    It writes a settings template when none exists, keeps the supervisor's
+    working data out of version control, and records the regression baseline
+    of the current commit.
+
+    Args:
+        root: The project's main checkout. It must be a git repository with at
+            least one commit.
+    """
+    lw = root / ".lw"
+    (lw / "tasks").mkdir(parents=True, exist_ok=True)
+    if not (lw / "project.toml").exists():
+        (lw / "project.toml").write_text(_PROJECT_TEMPLATE, encoding="utf-8")
+    (lw / ".gitignore").write_text("worktrees/\nrecords/\noutcomes/\nruns/\ninbox/\n", encoding="utf-8")
+    project = load_project(root)
+    base = _git(project.root, "rev-parse", "HEAD").strip()
+    record = baseline(project, base)
+    print(f"initialised {lw}; baseline at {base[:12]}:")
+    for command, result in record.items():
+        print(f"  `{command}` exit {result['exit']}, {len(result['failing'])} failing lines")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Runs the supervisor's command line.
+
+    Args:
+        argv: Command-line arguments without the program name. None reads the
+            process's own arguments.
+
+    Returns:
+        The process exit status: zero when every task given to ``run`` passed
+        and for the other commands, one otherwise.
+    """
+    ap = argparse.ArgumentParser(prog="lw.supervisor", description="Run coding tasks on checked workers.")
+    ap.add_argument("--project", type=Path, default=Path.cwd(), help="the project's main checkout")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="prepare the project and record its regression baseline")
+    run = sub.add_parser("run", help="run tasks one after another")
+    run.add_argument("tasks", nargs="+")
+    run.add_argument("--base", help="commit every attempt starts from; default: the main checkout's current commit")
+    review = sub.add_parser("review", help="record the verdict of a review of passed work")
+    review.add_argument("task")
+    review.add_argument("verdict", choices=["accept", "reject"])
+    review.add_argument("--note", default="", help="what the review found")
+    review.add_argument("--defect", action="append", default=[], help="one defect that passed every check; repeatable")
+    sub.add_parser("reviews", help="print the review log and the escaped-defect count")
+    sub.add_parser("status", help="list task outcomes")
+    query = sub.add_parser("query", help="summarise attempts by route and kind of task")
+    query.add_argument("--route")
+    query.add_argument("--kind")
+    args = ap.parse_args(argv)
+
+    root = args.project.resolve()
+    if args.cmd == "init":
+        init_project(root)
+        return 0
+    project = load_project(root)
+    if args.cmd == "run":
+        ok = True
+        # Resolved once, so every task of this run starts from the same commit
+        # even if the main checkout moves while the run is in progress.
+        base = _git(project.root, "rev-parse", args.base or "HEAD").strip()
+        for task_id in args.tasks:
+            outcome = run_task(project, task_id, base)
+            last = outcome["attempts"][-1] if outcome["attempts"] else {}
+            if outcome["state"] == "passed":
+                print(f"{task_id}: passed on {outcome['route']} -> {outcome['branch']} (review: {outcome['review']})")
+            else:
+                ok = False
+                print(f"{task_id}: handed off to {outcome['waiting_on']}; last failed check: {last.get('check_failed')}")
+        return 0 if ok else 1
+    if args.cmd == "review":
+        review = review_task(project, args.task, args.verdict, args.note, args.defect)
+        print(f"{args.task}: {review['verdict']}, {len(review['defects'])} defects recorded")
+        return 0
+    if args.cmd == "reviews":
+        print(reviews_report(project))
+        return 0
+    if args.cmd == "status":
+        for path in sorted((project.lw / "outcomes").glob("*.json")):
+            o = json.loads(path.read_text(encoding="utf-8"))
+            checks = [f"{a['route']}:{a['check_failed'] or 'pass'}" for a in o["attempts"]]
+            verdict = f" review:{o['verdict']}" if o.get("verdict") else ""
+            print(f"{o['task']:<24} {o['state']:<11} waiting on {o.get('waiting_on', '-'):<20} {' '.join(checks)}{verdict}")
+        return 0
+    rows = records.summary(project.lw / "records" / "attempts.jsonl", args.route, args.kind)
+    print(json.dumps(rows, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

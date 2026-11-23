@@ -1,0 +1,12 @@
+# Docstring gate for this project (docs/COMMENTING.md section 8).
+line-length = 140
+
+[lint]
+select = ["D"]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.per-file-ignores]
+# docs/COMMENTING.md section 2.3: self-explanatory test functions need no contract.
+"tests/test_*.py" = ["D103", "D102", "D101", "D106"]
