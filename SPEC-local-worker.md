@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 13)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 14)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -118,7 +118,24 @@ Milestone 2 is five tasks that embed Lua: a script loader, the bridge between Lu
 - At 08:57 Jim shared Chat settings on both servers: temperature 0.1, top_p 0.95, top_k 30 on port 8080 and 20 on port 8082. `GET /settings` confirms both. They are kept in a `.shared-settings.json` file beside each config and survive a restart.
 - Not changed by that: the fast model's presence penalty of 1.5 still applies, because the shared settings do not set it and only a temperature of 0 removes it. The model card's own coding set for that model is temperature 0.6 with no presence penalty.
 - Since draft 13 the supervisor stores the server's shared settings with every local attempt, and the first project requires temperature 0.1 on both local routes.
-- Not measured: whether the lower temperature changes first-pass yield. Of the 13 failed attempts of milestone 2, 8 changed no file, 1 edited a protected test, 1 failed only a lint in the orchestrator's own test, and 3 ended with code that did not compile when the worker was stopped or ran out of turns. Only those 3 are of a kind that sampling could plausibly affect.
+- Not measured separately: whether the lower temperature changes first-pass yield; the reruns below changed it together with other things. Of the 13 failed attempts of milestone 2, 8 changed no file, 1 edited a protected test, 1 failed only a lint in the orchestrator's own test, and 3 ended with code that did not compile when the worker was stopped or ran out of turns. Only those 3 are of a kind that sampling could plausibly affect.
+
+**Reruns of two milestone 2 tasks on the local models alone (measured 2026-11-23)**
+The bridge and session tasks of the first project were run again from the commits their first runs started from, with only one local route in the route list. A *pass* here means the task passed all gates on a route; attempts are given where a task needed more than one.
+
+| Pass | Conditions | Fast model | Large model |
+| --- | --- | --- | --- |
+| Milestone 2 | temperature 1.0, old stall rule, no reference | session failed, 2 attempts; bridge not tried | bridge failed, 4 attempts; session failed, 2 attempts |
+| 1 | temperature 0.1, stall rule that counts reading, library reference | bridge and session passed on the first attempt | bridge and session passed on the first attempt |
+| 2 | as pass 1, without the reference | bridge and session failed, 2 attempts each | bridge passed on the first attempt, session on the second |
+| 3 | as pass 1, fast server's presence penalty 0 in place of 1.5, each task run twice | bridge: passed first attempt, then failed 2 attempts. Session: passed on the second attempt; its second run did not start | not run |
+
+- Every failed attempt of passes 2 and 3 but one ended at the 30-minute time limit; the other finished with a failing test.
+- Pass 3's second session run did not start: the fast route's first-pass yield for that kind of task had fallen below `min_yield`, so the supervisor skipped the route. A measurement run is subject to the routing rule like any other run.
+- The session test was also corrected between milestone 2 and pass 1; one milestone 2 failure was due only to a lint in that test.
+- No tool call in any transcript of the three passes names the off-limits file.
+- Reading: with the fast model, the reference separated two passes from two failures, at one run per task. Removing the presence penalty showed no improvement: 1 of 3 runs passed on the first attempt, against 2 of 2 with the penalty. Both are small samples, and neither is a settled rate. The large model passed with and without the reference.
+- The fast server was restarted on `serving/strata-qwen36-pp0.json` for pass 3 and afterwards on its usual config; `/props` reported presence penalty 0.0 during the pass and 1.5 after it.
 
 **Not available / not done**
 - What Claude worker runs cost against the plan's usage limits is still unmeasured (OI-6).
@@ -254,7 +271,7 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-23 09:35 PST. The supervisor changed: reruns keep earlier records, reviews of earlier passes and takeovers, a stall rule that counts reading, hand-off notes in the form of DOC-3, server settings recorded and checked, and library documentation for workers. Jim lowered both servers' default sampling temperature to 0.1 (section 2).
+**Last updated:** 2026-11-23 18:05 PST. Section 2 gained the three rerun passes of that day; the system itself did not change after 09:35. The supervisor changed: reruns keep earlier records, reviews of earlier passes and takeovers, a stall rule that counts reading, hand-off notes in the form of DOC-3, server settings recorded and checked, and library documentation for workers. Jim lowered both servers' default sampling temperature to 0.1 (section 2).
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -487,3 +504,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 11 | 2026-11-23 | Results of milestone 2 of the first project added to section 2. Appendix A status and A.6 updated. OI-3 annotated. No requirement changed. |
 | 12 | 2026-11-23 | META-1 added with its verification: a report on working conditions at every milestone. Section 2 records the sampling temperature the workers ran at in milestones 1 and 2, and Jim's change of it. |
 | 13 | 2026-11-23 | Six supervisor changes recorded in Appendix A (A.1, A.4, A.5, A.6): the three faults of milestone 2 fixed, hand-off notes in the form of DOC-3, server settings recorded and checked per attempt, and library documentation built for workers in place of interface notes in task text. No requirement changed. |
+| 14 | 2026-11-23 | Section 2 records three rerun passes of two milestone 2 tasks on the local models: with the library reference, without it, and with the fast model's presence penalty removed. No requirement changed. |
