@@ -121,6 +121,51 @@ class Printer:
         #: Characters of the tool input now arriving that were printed, or
         #: None when the block now arriving is not a tool input.
         self.tool_chars: int | None = None
+        #: Model turns seen so far in this transcript.
+        self.turn = 0
+        #: Tokens of the prompt of the turn now arriving, or None when the
+        #: server did not report them.
+        self.context: int | None = None
+        #: When the turn now arriving began to stream, in seconds since the
+        #: epoch, or None when unknown.
+        self.turn_started: float | None = None
+        #: When the line before the turn now arriving was written, which is
+        #: when the model was asked.
+        self.asked: float | None = None
+        #: Writing speed of the last finished turn in tokens per second.
+        self.speed: float | None = None
+        #: Identity of the last complete message seen, to count turns in a
+        #: transcript without pieces.
+        self.last_id: str | None = None
+
+    def _header(self, title: str, stamp: float | None) -> str:
+        """Builds the line that opens a section.
+
+        Args:
+            title: What the section holds, such as ``thinking``.
+            stamp: When the section began, in seconds since the epoch, or
+                None for a transcript without stamps, which shows dashes.
+
+        Returns:
+            The line with the title, the local time, the turn number, the
+            prompt size of the turn when the server reported it, and the
+            writing speed of the last finished turn when one is known.
+        """
+        clock = "--:--:--" if stamp is None else time.strftime("%H:%M:%S", time.localtime(stamp))
+        parts = [clock, f"turn {self.turn}"]
+        if self.context is not None:
+            parts.append(f"context {self.context / 1000:.1f}k tokens")
+        if self.speed is not None:
+            parts.append(f"last turn {self.speed:.1f} tok/s")
+        return f"--- {title} --- [{' | '.join(parts)}]\n"
+
+    @staticmethod
+    def _prompt_tokens(usage: object) -> int | None:
+        """Adds up the prompt tokens of a usage report, or gives None when it has none."""
+        if not isinstance(usage, dict):
+            return None
+        total = sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        return total or None
 
     def _cut(self, text: str) -> str:
         """Shortens a tool input or result to the printer's limit."""
@@ -141,14 +186,22 @@ class Printer:
             return
         if not isinstance(record, dict):
             return
+        stamp = record.get("lw_time")
+        stamp = float(stamp) if isinstance(stamp, (int, float)) else None
         if record.get("type") == "stream_event":
             self.partial = True
-            self._piece(record.get("event") or {})
+            self._piece(record.get("event") or {}, stamp)
             return
         message = record.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, list):
             return
+        if record.get("type") == "assistant" and not self.partial and message.get("id") != self.last_id:
+            self.last_id = message.get("id")
+            self.turn += 1
+            self.context = self._prompt_tokens(message.get("usage"))
+        if record.get("type") == "user":
+            self.asked = stamp
         for block in content:
             if not isinstance(block, dict):
                 continue
@@ -157,34 +210,43 @@ class Printer:
                 body = block.get("content")
                 if isinstance(body, list):
                     body = "\n".join(str(part.get("text", "")) for part in body if isinstance(part, dict))
-                self._write(f"--- tool result ---\n{self._cut(str(body))}\n\n")
+                self._write(self._header("tool result", stamp) + f"{self._cut(str(body))}\n\n")
             elif self.partial:
                 # Already printed piece by piece.
                 continue
             elif kind == "thinking":
-                self._write(f"--- thinking ---\n{block.get('thinking', '')}\n\n")
+                self._write(self._header("thinking", stamp) + f"{block.get('thinking', '')}\n\n")
             elif kind == "text":
-                self._write(f"--- answer ---\n{block.get('text', '')}\n\n")
+                self._write(self._header("answer", stamp) + f"{block.get('text', '')}\n\n")
             elif kind == "tool_use":
-                self._write(f"--- tool call: {block.get('name')} ---\n{self._cut(json.dumps(block.get('input'), indent=1))}\n\n")
+                self._write(self._header(f"tool call: {block.get('name')}", stamp) + f"{self._cut(json.dumps(block.get('input'), indent=1))}\n\n")
 
-    def _piece(self, event: dict) -> None:
+    def _piece(self, event: dict, stamp: float | None) -> None:
         """Prints one piece of a message that is still being generated.
 
         Args:
-            event: The streaming event of the model interface: the start of a
-                block, a piece of its content, or its end.
+            event: The streaming event of the model interface: the start or
+                end of a message, the start of a block, a piece of its
+                content, or its end.
+            stamp: When the event was written, in seconds since the epoch, or
+                None when the transcript has no stamps.
         """
         kind = event.get("type")
+        if kind == "message_start":
+            self.turn += 1
+            self.turn_started = stamp
+            self.context = self._prompt_tokens((event.get("message") or {}).get("usage"))
+        elif kind == "message_delta":
+            self._turn_end(event.get("usage"), stamp)
         if kind == "content_block_start":
             block = event.get("content_block") or {}
             self.tool_chars = None
             if block.get("type") == "thinking":
-                self._write("--- thinking ---\n")
+                self._write(self._header("thinking", stamp))
             elif block.get("type") == "text":
-                self._write("--- answer ---\n")
+                self._write(self._header("answer", stamp))
             elif block.get("type") == "tool_use":
-                self._write(f"--- tool call: {block.get('name')} ---\n")
+                self._write(self._header(f"tool call: {block.get('name')}", stamp))
                 self.tool_chars = 0
         elif kind == "content_block_delta":
             delta = event.get("delta") or {}
@@ -200,6 +262,29 @@ class Printer:
                 self.tool_chars += len(text)
         elif kind == "content_block_stop":
             self._write("\n\n")
+
+    def _turn_end(self, usage: object, stamp: float | None) -> None:
+        """Prints the figures of the turn that just finished and keeps its speed.
+
+        Args:
+            usage: The usage report that closes the turn, with its output
+                tokens when the server gives them.
+            stamp: When the turn ended, in seconds since the epoch, or None
+                when the transcript has no stamps.
+        """
+        tokens = int(usage.get("output_tokens") or 0) if isinstance(usage, dict) else 0
+        parts = [f"turn {self.turn}"]
+        if tokens:
+            parts.append(f"{tokens} tokens written")
+        if stamp is not None and self.turn_started is not None:
+            seconds = max(stamp - self.turn_started, 1e-3)
+            parts.append(f"{seconds:.1f} s")
+            if tokens:
+                self.speed = tokens / seconds
+                parts.append(f"{self.speed:.1f} tok/s")
+            if self.asked is not None:
+                parts.append(f"first token after {max(self.turn_started - self.asked, 0.0):.1f} s")
+        self._write(f"[{' | '.join(parts)}]\n\n")
 
     @staticmethod
     def _write(text: str) -> None:

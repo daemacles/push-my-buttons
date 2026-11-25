@@ -428,11 +428,19 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
         if not line:
             break
         last_output = time.monotonic()
-        out.write(line)
-        out.flush()
         try:
             event = json.loads(line)
         except ValueError:
+            event = None
+        if isinstance(event, dict):
+            # The worker's lines carry no time of their own. The stamp lets a
+            # reader of the transcript give times and speeds afterwards.
+            event["lw_time"] = round(time.time(), 3)
+            out.write(json.dumps(event) + "\n")
+        else:
+            out.write(line)
+        out.flush()
+        if not isinstance(event, dict):
             continue
         if event.get("type") != "assistant":
             continue
