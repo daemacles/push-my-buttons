@@ -3,8 +3,9 @@
 
 The supervisor writes each worker's transcript as one JSON object per line
 under a project's `.lw/runs/TASK/`. This program follows one task: it prints
-each block of the task's newest transcript in a readable form and moves to a
-newer one when another attempt of that task starts. It only reads.
+the task's newest transcript in a readable form, text as the model writes
+it, and moves to a newer one when another attempt of that task starts. It
+only reads.
 
 Which task is followed: the one named with `--task`; otherwise the task that
 has a supervisor run under way; and when several have one, the program lists
@@ -29,7 +30,7 @@ from pathlib import Path
 DEFAULT_MAX_CHARS = 600
 
 #: Seconds between two looks at the transcript for new lines.
-POLL_S = 1.0
+POLL_S = 0.2
 
 
 def newest(runs: Path, task: str | None = None) -> Path | None:
@@ -97,48 +98,114 @@ def choose_task(lw: Path) -> str | None:
             return tasks[int(answer) - 1]
 
 
-def render(line: str, max_chars: int) -> list[str]:
-    """Turns one transcript line into the text to print for it.
+class Printer:
+    """Prints a transcript, text piece by piece where the transcript holds the pieces.
 
-    Args:
-        line: One line of a transcript.
-        max_chars: Longest tool input or tool result printed; longer ones are
-            cut and marked.
-
-    Returns:
-        One string per block of thinking, answer text, tool call or tool
-        result on the line. Empty for lines that hold none of these or that
-        are not complete JSON.
+    A transcript written with partial messages holds each piece of thinking,
+    answer and tool input as it arrived, and then the complete message again.
+    The pieces are printed as they come and the complete message is skipped.
+    A transcript without partial messages is printed message by message.
+    One printer serves one transcript, read from its start.
     """
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return []
-    message = record.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(content, list):
-        return []
 
-    def cut(text: str) -> str:
-        return text if len(text) <= max_chars else f"{text[:max_chars]} ... [{len(text) - max_chars} more characters]"
+    def __init__(self, max_chars: int) -> None:
+        """Starts a printer.
 
-    out = []
-    for block in content:
-        if not isinstance(block, dict):
-            continue
-        kind = block.get("type")
-        if kind == "thinking":
-            out.append(f"--- thinking ---\n{block.get('thinking', '')}")
-        elif kind == "text":
-            out.append(f"--- answer ---\n{block.get('text', '')}")
-        elif kind == "tool_use":
-            out.append(f"--- tool call: {block.get('name')} ---\n{cut(json.dumps(block.get('input'), indent=1))}")
-        elif kind == "tool_result":
-            body = block.get("content")
-            if isinstance(body, list):
-                body = "\n".join(str(part.get("text", "")) for part in body if isinstance(part, dict))
-            out.append(f"--- tool result ---\n{cut(str(body))}")
-    return out
+        Args:
+            max_chars: Longest tool input or tool result printed; longer ones
+                are cut and marked.
+        """
+        self.max_chars = max_chars
+        #: Whether the transcript has shown partial messages so far.
+        self.partial = False
+        #: Characters of the tool input now arriving that were printed, or
+        #: None when the block now arriving is not a tool input.
+        self.tool_chars: int | None = None
+
+    def _cut(self, text: str) -> str:
+        """Shortens a tool input or result to the printer's limit."""
+        if len(text) <= self.max_chars:
+            return text
+        return f"{text[: self.max_chars]} ... [{len(text) - self.max_chars} more characters]"
+
+    def feed(self, line: str) -> None:
+        """Prints what one transcript line adds.
+
+        Args:
+            line: One complete line of a transcript. A line that is not JSON
+                or holds nothing printable is skipped.
+        """
+        try:
+            record = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(record, dict):
+            return
+        if record.get("type") == "stream_event":
+            self.partial = True
+            self._piece(record.get("event") or {})
+            return
+        message = record.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            return
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == "tool_result":
+                body = block.get("content")
+                if isinstance(body, list):
+                    body = "\n".join(str(part.get("text", "")) for part in body if isinstance(part, dict))
+                self._write(f"--- tool result ---\n{self._cut(str(body))}\n\n")
+            elif self.partial:
+                # Already printed piece by piece.
+                continue
+            elif kind == "thinking":
+                self._write(f"--- thinking ---\n{block.get('thinking', '')}\n\n")
+            elif kind == "text":
+                self._write(f"--- answer ---\n{block.get('text', '')}\n\n")
+            elif kind == "tool_use":
+                self._write(f"--- tool call: {block.get('name')} ---\n{self._cut(json.dumps(block.get('input'), indent=1))}\n\n")
+
+    def _piece(self, event: dict) -> None:
+        """Prints one piece of a message that is still being generated.
+
+        Args:
+            event: The streaming event of the model interface: the start of a
+                block, a piece of its content, or its end.
+        """
+        kind = event.get("type")
+        if kind == "content_block_start":
+            block = event.get("content_block") or {}
+            self.tool_chars = None
+            if block.get("type") == "thinking":
+                self._write("--- thinking ---\n")
+            elif block.get("type") == "text":
+                self._write("--- answer ---\n")
+            elif block.get("type") == "tool_use":
+                self._write(f"--- tool call: {block.get('name')} ---\n")
+                self.tool_chars = 0
+        elif kind == "content_block_delta":
+            delta = event.get("delta") or {}
+            if delta.get("type") == "thinking_delta":
+                self._write(delta.get("thinking", ""))
+            elif delta.get("type") == "text_delta":
+                self._write(delta.get("text", ""))
+            elif delta.get("type") == "input_json_delta" and self.tool_chars is not None:
+                room = self.max_chars - self.tool_chars
+                text = delta.get("partial_json", "")
+                if room > 0:
+                    self._write(text[:room] + (" ... [cut]" if len(text) > room else ""))
+                self.tool_chars += len(text)
+        elif kind == "content_block_stop":
+            self._write("\n\n")
+
+    @staticmethod
+    def _write(text: str) -> None:
+        """Writes text to the terminal at once, without adding a line end."""
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
 
 def main(argv: list[str]) -> int:
@@ -164,10 +231,12 @@ def main(argv: list[str]) -> int:
     print(f"following {task or 'the newest transcript of any task'}", flush=True)
     current: Path | None = None
     offset = 0
+    printer = Printer(args.max_chars)
     while True:
         latest = newest(runs, task)
         if latest is not None and latest != current:
             current, offset = latest, 0
+            printer = Printer(args.max_chars)
             print(f"\n===== {current} =====", flush=True)
         if current is not None:
             with current.open(encoding="utf-8", errors="replace") as fh:
@@ -178,8 +247,7 @@ def main(argv: list[str]) -> int:
                     if not line.endswith("\n"):
                         break
                     offset = fh.tell()
-                    for text in render(line, args.max_chars):
-                        print(text + "\n", flush=True)
+                    printer.feed(line)
         time.sleep(POLL_S)
 
 

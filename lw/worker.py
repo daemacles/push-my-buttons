@@ -358,6 +358,11 @@ def run_worker(
         if settings_file is not None:
             cmd += ["--settings", str(settings_file)]
         cmd += ["--max-turns", str(bounds.max_turns), "--output-format", "stream-json", "--verbose"]
+        # Without this the worker prints a message only when it is complete,
+        # so the transcript cannot be followed while the model writes. The
+        # partial lines also count as output for the idle limit, which then
+        # measures real silence and not the length of one answer.
+        cmd += ["--include-partial-messages"]
     if writable is not None:
         cmd = sandbox.wrap(cmd, writable, cwd, hidden)
     start = time.monotonic()
