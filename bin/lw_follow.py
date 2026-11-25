@@ -126,12 +126,12 @@ class Printer:
         #: Tokens of the prompt of the turn now arriving, or None when the
         #: server did not report them.
         self.context: int | None = None
-        #: When the turn now arriving began to stream, in seconds since the
-        #: epoch, or None when unknown.
+        #: When the server accepted the turn now arriving, in seconds since
+        #: the epoch, or None when unknown.
         self.turn_started: float | None = None
-        #: When the line before the turn now arriving was written, which is
-        #: when the model was asked.
-        self.asked: float | None = None
+        #: When the first piece of the turn now arriving came, after the
+        #: server had read the prompt, or None when no piece has come.
+        self.first_piece: float | None = None
         #: Writing speed of the last finished turn in tokens per second.
         self.speed: float | None = None
         #: Identity of the last complete message seen, to count turns in a
@@ -200,8 +200,6 @@ class Printer:
             self.last_id = message.get("id")
             self.turn += 1
             self.context = self._prompt_tokens(message.get("usage"))
-        if record.get("type") == "user":
-            self.asked = stamp
         for block in content:
             if not isinstance(block, dict):
                 continue
@@ -235,10 +233,13 @@ class Printer:
         if kind == "message_start":
             self.turn += 1
             self.turn_started = stamp
+            self.first_piece = None
             self.context = self._prompt_tokens((event.get("message") or {}).get("usage"))
         elif kind == "message_delta":
             self._turn_end(event.get("usage"), stamp)
         if kind == "content_block_start":
+            if self.first_piece is None:
+                self.first_piece = stamp
             block = event.get("content_block") or {}
             self.tool_chars = None
             if block.get("type") == "thinking":
@@ -276,14 +277,16 @@ class Printer:
         parts = [f"turn {self.turn}"]
         if tokens:
             parts.append(f"{tokens} tokens written")
-        if stamp is not None and self.turn_started is not None:
-            seconds = max(stamp - self.turn_started, 1e-3)
+        if stamp is not None and self.first_piece is not None:
+            # Speed counts from the first piece: before it the server reads
+            # the prompt and writes nothing.
+            seconds = max(stamp - self.first_piece, 1e-3)
             parts.append(f"{seconds:.1f} s")
             if tokens:
                 self.speed = tokens / seconds
                 parts.append(f"{self.speed:.1f} tok/s")
-            if self.asked is not None:
-                parts.append(f"first token after {max(self.turn_started - self.asked, 0.0):.1f} s")
+            if self.turn_started is not None:
+                parts.append(f"first token after {max(self.first_piece - self.turn_started, 0.0):.1f} s")
         self._write(f"[{' | '.join(parts)}]\n\n")
 
     @staticmethod
