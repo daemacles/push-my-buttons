@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 17)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 18)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -177,7 +177,7 @@ Jim asked for one more arrangement of layout B: Qwen 3.8 Flash-Next on the RTX 4
 
 **Not available / not done**
 - What Claude worker runs cost against the plan's usage limits is still unmeasured (OI-6).
-- More than one worker at a time is not built and not measured (deliverable 6).
+- More than one worker at a time is built for separate tasks since 2026-11-25 and not yet measured (deliverable 6). Jim asked on that date for two workers at once, one on each model, from milestone 3 of the first project onward.
 - Kata is installed (stated by Jim on 2026-11-22). Its version and database directory are not recorded here, and it has not been evaluated or set up for any project.
 
 ## 3. Requirements
@@ -309,7 +309,7 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-25 10:10 PST. Section 2 gained a layout B permutation on llama.cpp. The supervisor gained per-route limits and attempt counts (`[bounds.routes.NAME]`) and a per-route `context_tokens` setting. `bin/powerlog.py` now measures processor and memory power. New parts: `bin/lw_follow.py`, which prints a running worker's thinking, tool calls and tool results; two server scripts `serving/llama-qwen38-*.sh`; an upstream llama.cpp build. Layout B is serving again on Strata, the fast model now with a 131,072-token context. `PERMUTATIONS.md` lists every model and layout permutation tested or still to test.
+**Last updated:** 2026-11-25 10:10 PST. Section 2 gained a layout B permutation on llama.cpp. The supervisor gained per-route limits and attempt counts (`[bounds.routes.NAME]`) and a per-route `context_tokens` setting. `bin/powerlog.py` now measures processor and memory power. New parts: `bin/lw_follow.py`, which prints a running worker's thinking, tool calls and tool results; two server scripts `serving/llama-qwen38-*.sh`; an upstream llama.cpp build. Layout B is serving again on Strata, the fast model now with a 131,072-token context. `PERMUTATIONS.md` lists every model and layout permutation tested or still to test. Draft 18: the supervisor allows several runs in one project at once.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -327,7 +327,7 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Review command (`lw review`, `lw reviews`) | Built on 2026-11-23. Records a verdict and the defects found with the task's outcome, and prints the review log with the escaped-defect count. `--attempt N` reviews a passing attempt of an earlier run and `--takeover COMMIT` reviews work the orchestrator finished itself; both were added after two of the first project's thirteen reviews had to be recorded by hand, and have run only in scripted tests. |
 | Merge command | Not built. The orchestrator merges with git directly. |
 | Project-wide gates, rules file, tool directories, hidden paths, fixed base commit, hung-worker limit, gate-only retry | Built on 2026-11-23, each covered by a scripted test. The tool directory, rules file, project-wide gate and fixed base commit have run on real work; the others have not. |
-| Parallel workers | Not built. Waits for deliverable 6. |
+| Parallel workers | Built 2026-11-25: several `lw run` processes may work in one project at once, each on a different task. Tested with stand-in workers only. Not measured on real work (deliverable 6). |
 | Escalation notes in the form of DOC-3 | Built on 2026-11-23, covered by a scripted test. The note gives, in order, the decision needed, the part of this appendix concerned, what was tried, and the files to open first. No real task has reached Jim yet. |
 | Stall rule that counts reading as progress | Built on 2026-11-23, covered by scripted tests. Not yet run on real work. |
 | Server settings recorded and checked per attempt | Built on 2026-11-23, covered by scripted tests and read from both live servers. A project may state the settings it expects; the first project expects temperature 0.1 on both local routes. |
@@ -342,7 +342,7 @@ Paths are relative to `~/programming/push-my-buttons` unless they start with `.l
 | --- | --- | --- |
 | **Jim** | Decides requirements, trade-offs and merges to `main`. Receives what no other part could resolve, in the form DOC-3 requires. | Section 3 of this spec, under Roles; `.lw/inbox/jim/` |
 | **Orchestrator** | An interactive Claude Code session on the Fable model, talking to Anthropic. Plans, writes task files and acceptance tests, runs the supervisor, reviews passed work against the goal, and takes over tasks the workers fail. | `HANDOFF.md`; `.lw/tasks/`; `.lw/inbox/orchestrator/` |
-| **Supervisor** | A Python program the orchestrator runs as a command. It contains no model. It runs one task at a time through the steps in A.4 and never merges. | `lw/supervisor.py`; `tests/test_supervisor.py` for its behaviour case by case; `.lw/project.toml` for a project's settings |
+| **Supervisor** | A Python program the orchestrator runs as a command. It contains no model. One `lw run` process takes one task at a time through the steps in A.4 and never merges; several such processes may run in one project at once on different tasks. | `lw/supervisor.py`; `tests/test_supervisor.py` for its behaviour case by case; `.lw/project.toml` for a project's settings |
 | **Worker** | A headless Claude Code process, started by the supervisor for one attempt and ended with it. Which model answers it is set by its route. | `lw/worker.py`; a run's transcript in `.lw/runs/<task>/` |
 | **Sandbox** | The confinement around a worker and around the check commands. Decides what they can write, and which listed paths they cannot read. | `lw/sandbox.py` |
 | **Route** | Names where a worker's requests go. `fast` and `local` are the two local model servers. `haiku` and `sonnet` are Claude models on Jim's subscription sign-in. `orchestrator` and `jim` are not workers: reaching one hands the task to that party. | `routes` and `[models.*]` in `.lw/project.toml` |
@@ -458,7 +458,7 @@ The acceptance and regression commands run inside the same sandbox, because they
 - It does not judge whether passing work meets the goal. The checks catch only what commands can catch; the rest is the orchestrator's review.
 - It does not merge. Passed work waits on its branch, and `main` moves only with Jim's approval (SAFE-7).
 - It does not plan or split work into tasks.
-- It runs one attempt at a time. Two workers at once, one on each model, is not built and not measured.
+- One run makes one attempt at a time. A second `lw run` process may work on another task in the same project. Lock files in `.lw/locks/` keep the runs apart: a task can have one run; an attempt on a local model server waits until no other run's worker is using that server, and records the wait as `waited_s`; the server is released before the attempt's checks run. Routes that share a server address share its lock. Claude routes do not wait. Not measured: how two workers at once affect speed and yield.
 
 ### A.5 Where to start when something is escalated
 
@@ -546,3 +546,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 15 | 2026-11-24 | Section 2 records GLM 5.3 Flash and DeepSeek V4.1 Flash on layout A with llama.cpp: speeds, results on two tasks and electricity cost. No requirement changed. |
 | 16 | 2026-11-25 | Section 2 records Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp with Unsloth's dynamic v3.1 files, and the fast model's larger context. Appendix A records per-route limits, the route context setting, measured processor power and the transcript viewer. No requirement changed. |
 | 17 | 2026-11-25 | A.4 states the starting limits for a route without a task result. `PERMUTATIONS.md` added. |
+| 18 | 2026-11-25 | Appendix A records that several supervisor runs may work in one project at once, with locks per task, per model server, for the baseline and for git bookkeeping. Jim asked for parallel workers from milestone 3 onward. |

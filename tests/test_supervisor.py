@@ -15,6 +15,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -559,3 +560,61 @@ def test_route_can_state_the_servers_context_size(project):
     assert worker.worker_env(route)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "60000"
     project.models["small"].pop("context_tokens")
     assert worker.worker_env(supervisor._route(project, "small"))["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "120000"
+
+
+def _second_task(project: supervisor.Project) -> None:
+    """Adds a task that fixes the same bug under another name, so two tasks can run at once."""
+    tasks = project.lw / "tasks"
+    (tasks / "fix-again.files" / "tests").mkdir(parents=True)
+    (tasks / "fix-again.files" / "tests" / "test_calc.py").write_text(_TEST)
+    (tasks / "fix-again.toml").write_text((tasks / "fix-sub.toml").read_text())
+
+
+def test_two_tasks_run_at_the_same_time(project):
+    # Two runs in one project share the repository, the baseline and the records file.
+    _second_task(project)
+    project.routes = ["good", "jim"]
+    outcomes: dict = {}
+
+    def run(task_id: str) -> None:
+        outcomes[task_id] = supervisor.run_task(project, task_id)
+
+    threads = [threading.Thread(target=run, args=(t,)) for t in ("fix-sub", "fix-again")]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=120)
+    assert {o["state"] for o in outcomes.values()} == {"passed"} and len(outcomes) == 2
+    assert outcomes["fix-sub"]["branch"] != outcomes["fix-again"]["branch"]
+    assert len(records.load(project.lw / "records" / "attempts.jsonl")) == 2
+    assert _git(project.root, "worktree", "list").count("\n") == 1
+
+
+def test_a_task_cannot_run_twice_at_once(project):
+    project.routes = ["good", "jim"]
+    with supervisor._locked(project, "task-fix-sub"):
+        with pytest.raises(supervisor.BusyError):
+            supervisor.run_task(project, "fix-sub")
+    assert supervisor.run_task(project, "fix-sub")["state"] == "passed"
+
+
+def test_an_attempt_waits_for_a_busy_model_server(project, monkeypatch):
+    # A local server answers one request at a time, so a second run's worker waits for the first.
+    server = _model_server({"shared": True, "defaults": {}})
+    monkeypatch.setattr(worker, "run_worker", _fixing_worker)
+    url = f"http://127.0.0.1:{server.server_port}"
+    project.models = {"fast": {"base_url": url, "model": "m"}}
+    project.routes = ["fast", "jim"]
+    outcomes: list = []
+    thread = threading.Thread(target=lambda: outcomes.append(supervisor.run_task(project, "fix-sub")))
+    try:
+        with supervisor._locked(project, f"server-{url}"):
+            thread.start()
+            time.sleep(1.5)
+            # Nothing is started while another run holds the server.
+            assert not outcomes and not list((project.lw / "worktrees").glob("fix-sub-*"))
+        thread.join(timeout=120)
+    finally:
+        server.shutdown()
+    assert outcomes[0]["state"] == "passed"
+    assert outcomes[0]["attempts"][0]["waited_s"] >= 1.0

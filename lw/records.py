@@ -11,6 +11,7 @@ attempt on a route.
 
 from __future__ import annotations
 
+import fcntl
 import json
 from pathlib import Path
 
@@ -29,6 +30,8 @@ def append(store: Path, record: dict) -> None:
     """
     store.parent.mkdir(parents=True, exist_ok=True)
     with open(store, "a", encoding="utf-8") as fh:
+        # Several supervisor runs may append to one store at the same time.
+        fcntl.flock(fh, fcntl.LOCK_EX)
         fh.write(json.dumps(record) + "\n")
 
 

@@ -23,6 +23,8 @@ Each project keeps its supervisor data in a ``.lw`` directory at its root:
     .lw/reference/            documentation of the project's libraries, built
                               by the ``reference`` command and named to workers
     .lw/worktrees/            working copies of tasks in flight
+    .lw/locks/                lock files that keep runs under way at the same
+                              time apart; see `_locked`
 
 A task's working copy is a git worktree, a second checkout that shares the
 project's history. Passing work is committed to a branch named after the task
@@ -42,7 +44,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -51,7 +55,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -390,6 +396,48 @@ def load_task(project: Project, task_id: str) -> Task:
     )
 
 
+class BusyError(RuntimeError):
+    """Raised when something that only one run may hold is held by another run."""
+
+
+@contextlib.contextmanager
+def _locked(project: Project, name: str, wait: bool = True) -> Iterator[float]:
+    """Holds one of the project's locks for the length of a ``with`` block.
+
+    Several supervisor runs may work in one project at once, each on its own
+    task. The locks keep them apart where they share something: the git
+    repository's bookkeeping, a task, a regression baseline and a model server
+    that answers one request at a time. A lock is released when its holder
+    ends for any reason, because the kernel ties it to the open file.
+
+    Args:
+        project: The project whose lock directory is used.
+        name: The lock's name. Characters that cannot be in a file name are
+            replaced.
+        wait: Whether to wait for another holder to finish.
+
+    Yields:
+        The seconds spent waiting for the lock.
+
+    Raises:
+        BusyError: Another run holds the lock and ``wait`` is false.
+    """
+    path = project.lw / "locks" / (re.sub(r"[^A-Za-z0-9._-]+", "_", name) + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Keeps the lock files out of the project's history in projects whose own
+    # ignore rules were written before locks existed.
+    ignore = path.parent / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="ascii")
+    started = time.monotonic()
+    with open(path, "w", encoding="ascii") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError as exc:
+            raise BusyError(f"`{name}` is in use by another supervisor run in this project") from exc
+        yield time.monotonic() - started
+
+
 def _git(cwd: Path, *args: str, check: bool = True) -> str:
     """Runs a git command and returns what it printed.
 
@@ -432,12 +480,15 @@ def _make_worktree(project: Project, task: Task, name: str, base: str) -> Path:
         The working copy's path. Its branch is ``lw/<name>``.
     """
     path = project.lw / "worktrees" / name
-    if path.exists():
-        _git(project.root, "worktree", "remove", "--force", str(path), check=False)
-        shutil.rmtree(path, ignore_errors=True)
-    _git(project.root, "branch", "-D", f"lw/{name}", check=False)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _git(project.root, "worktree", "add", "-q", "-b", f"lw/{name}", str(path), base)
+    # Two runs that add or remove working copies at the same moment can find
+    # the repository's own lock files taken, and git then fails.
+    with _locked(project, "git"):
+        if path.exists():
+            _git(project.root, "worktree", "remove", "--force", str(path), check=False)
+            shutil.rmtree(path, ignore_errors=True)
+        _git(project.root, "branch", "-D", f"lw/{name}", check=False)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _git(project.root, "worktree", "add", "-q", "-b", f"lw/{name}", str(path), base)
     for rel, content in _overlay_files(task).items():
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -448,11 +499,12 @@ def _make_worktree(project: Project, task: Task, name: str, base: str) -> Path:
 def _drop_worktree(project: Project, name: str, keep_branch: bool) -> None:
     """Removes an attempt's working copy and, unless asked to keep it, its branch."""
     path = project.lw / "worktrees" / name
-    _git(project.root, "worktree", "remove", "--force", str(path), check=False)
-    shutil.rmtree(path, ignore_errors=True)
-    _git(project.root, "worktree", "prune", check=False)
-    if not keep_branch:
-        _git(project.root, "branch", "-D", f"lw/{name}", check=False)
+    with _locked(project, "git"):
+        _git(project.root, "worktree", "remove", "--force", str(path), check=False)
+        shutil.rmtree(path, ignore_errors=True)
+        _git(project.root, "worktree", "prune", check=False)
+        if not keep_branch:
+            _git(project.root, "branch", "-D", f"lw/{name}", check=False)
 
 
 def _changed_paths(worktree: Path) -> list[str]:
@@ -538,24 +590,29 @@ def baseline(project: Project, base: str) -> dict:
         lines at that commit.
     """
     cache = project.lw / "records" / f"baseline-{base[:12]}.json"
-    if cache.exists():
-        return json.loads(cache.read_text(encoding="utf-8"))
-    result: dict = {}
-    if project.regression:
-        name = f"baseline-{base[:12]}"
-        path = project.lw / "worktrees" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _git(project.root, "worktree", "add", "-q", "--detach", str(path), base)
-        try:
-            for command in project.regression:
-                code, output = _run_gate(project, path, command)
-                result[command] = {"exit": code, "failing": sorted(_failing_lines(project, output))}
-        finally:
-            _git(project.root, "worktree", "remove", "--force", str(path), check=False)
-            _git(project.root, "worktree", "prune", check=False)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(result, indent=1), encoding="utf-8")
-    return result
+    name = f"baseline-{base[:12]}"
+    # A second run that starts from the same commit waits here and then reads
+    # what the first one measured.
+    with _locked(project, name):
+        if cache.exists():
+            return json.loads(cache.read_text(encoding="utf-8"))
+        result: dict = {}
+        if project.regression:
+            path = project.lw / "worktrees" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with _locked(project, "git"):
+                _git(project.root, "worktree", "add", "-q", "--detach", str(path), base)
+            try:
+                for command in project.regression:
+                    code, output = _run_gate(project, path, command)
+                    result[command] = {"exit": code, "failing": sorted(_failing_lines(project, output))}
+            finally:
+                with _locked(project, "git"):
+                    _git(project.root, "worktree", "remove", "--force", str(path), check=False)
+                    _git(project.root, "worktree", "prune", check=False)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(result, indent=1), encoding="utf-8")
+        return result
 
 
 def check_attempt(project: Project, task: Task, worktree: Path, base_record: dict, log_dir: Path) -> tuple[str, str]:
@@ -958,6 +1015,10 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
     the attempts, transcripts, patches and branches of the earlier ones, and
     continues their attempt numbers.
 
+    Several calls may be under way in one project at once, from separate
+    processes, as long as each has a different task. An attempt on a local
+    model server waits until no other run is using that server.
+
     Args:
         project: The project's settings.
         task_id: The task's name.
@@ -979,7 +1040,14 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
     Raises:
         FileNotFoundError: The task file does not exist.
         ValueError: The task file is incomplete or names an unknown route.
+        BusyError: Another run of the same task is under way.
     """
+    with _locked(project, f"task-{task_id}", wait=False):
+        return _run_task(project, task_id, base, routes)
+
+
+def _run_task(project: Project, task_id: str, base: str | None, routes: list[str] | None) -> dict:
+    """Does the work of `run_task` while the caller holds the task's lock."""
     task = load_task(project, task_id)
     base = _git(project.root, "rev-parse", base or "HEAD").strip()
     base_record = baseline(project, base)
@@ -1120,7 +1188,43 @@ def _attempt(
         attempt on a real local route also records the server's shared
         settings as ``server_settings``, and one whose server differs from
         the route's expected settings fails the check ``settings`` before any
-        worker starts.
+        worker starts. Such an attempt also records as ``waited_s`` the
+        seconds it waited for another run to finish with the server; its
+        ``date`` is the moment the wait ended.
+    """
+    with contextlib.ExitStack() as server:
+        waited = None
+        if route.local and route.command is None:
+            # A local server answers one request at a time. Routes that share
+            # an address share a server, so the lock is named by the address.
+            waited = server.enter_context(_locked(project, f"server-{route.base_url}"))
+        rec, worktree, run = _start_attempt(project, task, route, route_attempt, name, base, bounds, run_dir, previous)
+        if waited is not None:
+            rec["waited_s"] = round(waited, 1)
+    if worktree is None or run is None:
+        return rec
+    return _finish_attempt(project, task, route, route_attempt, name, base_record, bounds, run_dir, rec, worktree, run)
+
+
+def _start_attempt(
+    project: Project,
+    task: Task,
+    route: worker.Route,
+    route_attempt: int,
+    name: str,
+    base: str,
+    bounds: worker.Bounds,
+    run_dir: Path,
+    previous: list[dict],
+) -> tuple[dict, Path | None, worker.WorkerRun | None]:
+    """Makes an attempt's working copy and runs its worker to the end.
+
+    The arguments are those of `_attempt`.
+
+    Returns:
+        The attempt's record so far, the working copy and the worker's run.
+        The last two are None when no worker ran: the record then names the
+        failed check ``settings`` or ``launch``.
     """
     rec = {
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -1141,7 +1245,7 @@ def _attempt(
         if wrong:
             detail = f"the server at {route.base_url} is not set up as the project expects: " + "; ".join(wrong)
             rec.update(route=route.name, model=route.model, check_failed="settings", detail=detail)
-            return rec
+            return rec, None, None
     worktree = _make_worktree(project, task, name, base)
     failed_before = [r for r in previous if r.get("check_failed") and r.get("route_attempt")]
     try:
@@ -1158,10 +1262,46 @@ def _attempt(
     except worker.ModelNotLoadedError as exc:
         _drop_worktree(project, name, keep_branch=False)
         rec.update(route=route.name, model=route.model, check_failed="launch", detail=str(exc))
-        return rec
+        return rec, None, None
     rec.update(run.to_dict())
     rec.pop("result_text", None)
+    return rec, worktree, run
 
+
+def _finish_attempt(
+    project: Project,
+    task: Task,
+    route: worker.Route,
+    route_attempt: int,
+    name: str,
+    base_record: dict,
+    bounds: worker.Bounds,
+    run_dir: Path,
+    rec: dict,
+    worktree: Path,
+    run: worker.WorkerRun,
+) -> dict:
+    """Checks a finished worker's working copy and keeps or discards the work.
+
+    This runs after the model server is released, so another run's worker can
+    use the server while this attempt's checks run.
+
+    Args:
+        project: The project's settings.
+        task: The task.
+        route: The worker route that was used.
+        route_attempt: Which attempt on this route this is, counted from one.
+        name: Name of the attempt's working copy and branch.
+        base_record: The regression baseline at the attempt's base commit.
+        bounds: Limits the worker ran under.
+        run_dir: Directory for this task's transcripts, gate logs and patches.
+        rec: The attempt's record from `_start_attempt`, completed here.
+        worktree: The attempt's working copy.
+        run: The worker's run.
+
+    Returns:
+        The completed record, as `_attempt` describes it.
+    """
     # The checks decide, not how the worker ended. Measured on the local model:
     # a worker often finishes the change and then idles until a bound stops it.
     check, detail = check_attempt(project, task, worktree, base_record, run_dir / f"{name}-gates")
@@ -1392,7 +1532,7 @@ def init_project(root: Path) -> None:
     (lw / "tasks").mkdir(parents=True, exist_ok=True)
     if not (lw / "project.toml").exists():
         (lw / "project.toml").write_text(_PROJECT_TEMPLATE, encoding="utf-8")
-    (lw / ".gitignore").write_text("worktrees/\nrecords/\noutcomes/\nruns/\ninbox/\nreference/\n", encoding="utf-8")
+    (lw / ".gitignore").write_text("worktrees/\nrecords/\noutcomes/\nruns/\ninbox/\nreference/\nlocks/\n", encoding="utf-8")
     project = load_project(root)
     base = _git(project.root, "rev-parse", "HEAD").strip()
     record = baseline(project, base)
@@ -1447,7 +1587,12 @@ def main(argv: list[str] | None = None) -> int:
         # even if the main checkout moves while the run is in progress.
         base = _git(project.root, "rev-parse", args.base or "HEAD").strip()
         for task_id in args.tasks:
-            outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
+            try:
+                outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
+            except BusyError as exc:
+                print(f"lw run: {task_id}: {exc}", file=sys.stderr)
+                ok = False
+                continue
             last = outcome["attempts"][-1] if outcome["attempts"] else {}
             if outcome["state"] == "passed":
                 print(f"{task_id}: passed on {outcome['route']} -> {outcome['branch']} (review: {outcome['review']})")
