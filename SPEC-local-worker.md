@@ -194,7 +194,7 @@ Five tasks in three waves, on layout B on Strata: the fast model at 131,072 toke
 - Parallel runs: no fault of the supervisor showed. No attempt waited for a server in wave 1. In wave 2 the third attempt of t16-screen waited 600 s for the large model, which t17-term was using.
 - Fast model at 131,072 tokens: it wrote about 93 tok/s at the start of a conversation and 9 to 10 tok/s once the conversation was long. Both failed attempts of t16-screen ended inside one turn of 12,000 and 22,000 tokens at that speed. At 65,536 tokens the same model had written a 22,000-token turn at 31 tok/s. Where between the two sizes the speed falls is not measured.
 - Orchestrator faults: (1) one acceptance check of t17-term could not be met by a correct renderer, which cost both of its attempts; the check was corrected and the second attempt's work then passed every check unchanged. A third attempt, on the fast model, was stopped by hand and has no record. (2) The text of t18-run did not mention an older test of the binary that the task changes the ground for, which cost its first attempt.
-- Review (CHK-7): six defects found in five tasks and fixed before merging; t17-term has no review record because its run was stopped by hand.
+- Review (CHK-7): seven defects found in five tasks and fixed before merging; t17-term has no review record because its run was stopped by hand.
 - No tool call in any recorded transcript of these tasks names the off-limits file. No Claude route was used.
 
 **Not available / not done**
