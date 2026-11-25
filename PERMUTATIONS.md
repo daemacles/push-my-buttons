@@ -1,0 +1,52 @@
+# Model and layout permutations: tested and to test
+
+Jim and the orchestrator both edit this file. Add a row under "To test" for
+anything worth trying; the orchestrator moves it to "Tested" with its figures
+once it has run. Conditions and sources for every tested row are in
+`SPEC-local-worker.md` section 2.
+
+**How to read the figures**
+- *Benchmark*: the two tasks `t10-bridge` and `t11-session` of the turtle
+  project, each started from the commit its first run started from, with only
+  the one route in the route list.
+- *Passed / attempts*: attempts that passed every gate, over attempts made, on
+  both tasks together. This is the sample size. One to eight attempts is a
+  small sample; none of these is a settled rate.
+- *Time per pass*: wall time of the passing attempts, in minutes.
+- *Reading / writing*: tokens per second from a short probe on the idle
+  server. Writing during a task is slower at long context.
+- Layout A: one model over all three cards and RAM. Layout B: one model on the
+  RTX 4090 and another on the two RTX 4000 Ada cards.
+- Empty cell: not recorded.
+
+## Tested
+
+| # | Date | Model and quant | Runtime | Layout, cards | Context | Sampling and conditions | Reading | Writing | Passed / attempts | Time per pass, min | Note |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 11-23 | Qwen 3.6 35B-A3B UD-Q4_K_XL | Strata | B, RTX 4090 | 64k | temp 1.0, presence penalty 1.5, old stall rule, no reference | | 125 | 0 / 2 | | session only |
+| 2 | 11-23 | Qwen 3.6 35B-A3B UD-Q4_K_XL | Strata | B, RTX 4090 | 64k | temp 0.1, presence penalty 1.5, reference | | 125 | 2 / 2 | 18 to 27 | workers were told 120k of context |
+| 3 | 11-23 | Qwen 3.6 35B-A3B UD-Q4_K_XL | Strata | B, RTX 4090 | 64k | as 2, no reference | | 125 | 0 / 4 | | |
+| 4 | 11-23 | Qwen 3.6 35B-A3B UD-Q4_K_XL | Strata | B, RTX 4090 | 64k | as 2, presence penalty 0 | | | 2 / 6 | 18 to 27 | failures all at the 30 min limit |
+| 5 | 11-23 | Qwen 3.8 Flash-Next Q8_0 | Strata | B, both Adas and RAM | 128k | temp 1.0, old stall rule, no reference | | 41 | 0 / 6 | | |
+| 6 | 11-23 | Qwen 3.8 Flash-Next Q8_0 | Strata | B, both Adas and RAM | 128k | temp 0.1, reference | | 41 | 2 / 2 | 27 to 30 | |
+| 7 | 11-23 | Qwen 3.8 Flash-Next Q8_0 | Strata | B, both Adas and RAM | 128k | as 6, no reference | | 41 | 2 / 3 | 24 to 30 | |
+| 8 | 11-24 | GLM 5.3 Flash UD-Q6_K_XL | llama.cpp b12631 (Unsloth) | A | 128k | temp 0.1, reasoning high, reference, 4 h limit | 17 | 6.7 to 7.7 | 2 / 2 | 46 to 48 | |
+| 9 | 11-24 | DeepSeek V4.1 Flash UD-Q8_K_XL, MXFP8 engram | llama.cpp b12631 (Unsloth) | A | 128k | as 8 | 9 | 6 | 2 / 2 | 159 to 240 | session stopped at the limit; its committed work passed |
+| 10 | 11-24 | DeepSeek V4.1 Flash UD-IQ3_S, Q5_K engram | llama.cpp b12631 (Unsloth) | A | 128k | as 8 | 21.5 | 7.0 | 2 / 2 | 118 to 161 | |
+| 11 | 11-25 | Qwen 3.8 Flash-Next UD-Q5_K_XL (dynamic v3.1), Q8_0 engram, MTP Q4_K_M | llama.cpp b12631 (Unsloth) | B, RTX 4090 and RAM | 128k | temp 1.0, reasoning xhigh, reference, 4 h limit | 62 to 65 | 17 to 19 | 2 / 2 | 58 to 61 | weights read into RAM |
+| 12 | 11-25 | Qwen 3.8 27B UD-Q8_K_XL (dynamic v3.1), MTP Q4_0 | llama.cpp b12733 (upstream) | B, both Adas | 128k | temp 1.0, reasoning xhigh, reference, 1 h limit | 320 | 16 to 19 (11 in the task) | 0 / 4 | | limit too short to judge; a 4 h run was stopped unfinished at 1 h 45 min |
+
+## Serving now, not yet run on the benchmark
+
+| # | Model and quant | Runtime | Layout, cards | Context | Sampling |
+| --- | --- | --- | --- | --- | --- |
+| 13 | Qwen 3.6 35B-A3B UD-Q4_K_XL | Strata | B, RTX 4090 | 128k | temp 0.1, presence penalty 1.5 |
+
+## To test
+
+| Model and quant | Runtime | Layout, cards | Context | Sampling and conditions | Why |
+| --- | --- | --- | --- | --- | --- |
+| Qwen 3.8 27B UD-Q8_K_XL | llama.cpp | B, both Adas | 128k | lower reasoning effort or temp 0.1; 4 h limit | row 12 could not finish in 1 h |
+| Qwen 3.8 Flash-Next UD-Q5_K_XL | llama.cpp | B, RTX 4090 and RAM | 128k | temp 0.1, reasoning high | separates the files from the sampling in row 11 |
+| DeepSeek V4.1 Flash UD-Q4_K_XL, Q5_K engram | llama.cpp | A | 128k | as row 8 | downloaded, skipped when row 10 passed |
+| | | | | | |

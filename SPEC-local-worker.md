@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 16)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 17)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -309,7 +309,7 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-25 10:10 PST. Section 2 gained a layout B permutation on llama.cpp. The supervisor gained per-route limits and attempt counts (`[bounds.routes.NAME]`) and a per-route `context_tokens` setting. `bin/powerlog.py` now measures processor and memory power. New parts: `bin/lw_follow.py`, which prints a running worker's thinking, tool calls and tool results; two server scripts `serving/llama-qwen38-*.sh`; an upstream llama.cpp build. Layout B is serving again on Strata, the fast model now with a 131,072-token context.
+**Last updated:** 2026-11-25 10:10 PST. Section 2 gained a layout B permutation on llama.cpp. The supervisor gained per-route limits and attempt counts (`[bounds.routes.NAME]`) and a per-route `context_tokens` setting. `bin/powerlog.py` now measures processor and memory power. New parts: `bin/lw_follow.py`, which prints a running worker's thinking, tool calls and tool results; two server scripts `serving/llama-qwen38-*.sh`; an upstream llama.cpp build. Layout B is serving again on Strata, the fast model now with a 131,072-token context. `PERMUTATIONS.md` lists every model and layout permutation tested or still to test.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -438,7 +438,7 @@ The acceptance and regression commands run inside the same sandbox, because they
 **When an attempt fails**
 
 - Routes are tried in the order the project lists. Under layout (b) that is `fast`, `local`, `sonnet`, `orchestrator`, `jim`.
-- Each worker route gets a set number of attempts, given by `attempts_per_route`, or by `attempts` in the route's own `[bounds.routes.NAME]` table, which can also hold that route's time limits. A route gets one more when an attempt failed only `project_gate`.
+- Each worker route gets a set number of attempts, given by `attempts_per_route`, or by `attempts` in the route's own `[bounds.routes.NAME]` table, which can also hold that route's time limits. A route that has no task result yet starts with a 4-hour time limit, a 1-hour no-output limit and one attempt, and is tightened after its first result (approved by Jim on 2026-11-25, after a 1-hour limit set in advance made four runs on a new model useless). The orchestrator applies this when it adds a route; the supervisor does not enforce it. A route gets one more when an attempt failed only `project_gate`.
 - The next attempt's prompt carries the name of the failed check and its output (CHK-6).
 - Reaching `orchestrator` or `jim` ends the run. The supervisor writes a note into `.lw/inbox/` in the form DOC-3 requires: what is needed from the reader, the part of this appendix concerned, what was tried, and the files to open first, followed by the goal and each attempt's output. For `jim` it also raises a desktop notification.
 - `lw run --routes R,R,...` sets the route order for one run, in place of the task's and the project's. It is how one model is measured on a task without a more capable route taking the task over.
@@ -545,3 +545,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 14 | 2026-11-23 | Section 2 records three rerun passes of two milestone 2 tasks on the local models: with the library reference, without it, and with the fast model's presence penalty removed. No requirement changed. |
 | 15 | 2026-11-24 | Section 2 records GLM 5.3 Flash and DeepSeek V4.1 Flash on layout A with llama.cpp: speeds, results on two tasks and electricity cost. No requirement changed. |
 | 16 | 2026-11-25 | Section 2 records Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp with Unsloth's dynamic v3.1 files, and the fast model's larger context. Appendix A records per-route limits, the route context setting, measured processor power and the transcript viewer. No requirement changed. |
+| 17 | 2026-11-25 | A.4 states the starting limits for a route without a task result. `PERMUTATIONS.md` added. |
