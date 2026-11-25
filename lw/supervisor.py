@@ -116,6 +116,14 @@ idle_s = 600
 max_changed_lines = 400
 gate_timeout_s = 900
 
+# A route may have its own worker limits, for a model much slower or faster
+# than the others. Any of max_turns, timeout_s, stall_turns, repeat_calls and
+# idle_s may be given, and `attempts` in place of attempts_per_route. What a
+# route does not give comes from the values above. Example:
+# [bounds.routes.glm]
+# timeout_s = 5400
+# attempts = 1
+
 [gates]
 # Commands every task must pass, run after the task's own acceptance commands.
 acceptance = []
@@ -134,6 +142,9 @@ gate_retries = 1
 [local]
 base_url = "http://localhost:8080"
 model = "qwen3.8-flash-next-unsloth-q8_0"
+# Size of the server's context in tokens, told to the worker so that it
+# shortens its conversation in time. Without it the launcher's default is used.
+# context_tokens = 120000
 # Server settings an attempt on this route requires. The supervisor reads the
 # server's shared defaults before each attempt and stops the task when one of
 # these differs. Example: expect = { temperature = 0.1 }
@@ -209,8 +220,18 @@ class Project:
             return []
         return sorted(p for p in self.reference_dir.rglob("*") if p.is_file() and p.name != ".gitignore")
 
-    def bound(self, name: str) -> float:
-        """Returns one limit by name, falling back to the design starting value."""
+    def bound(self, name: str, route: str = "") -> float:
+        """Returns one limit by name.
+
+        Args:
+            name: Name of the limit, as in the `[bounds]` table.
+            route: Route the limit is wanted for. Empty for a limit that does
+                not depend on the route.
+
+        Returns:
+            The route's own value when the settings give one, otherwise the
+            project's value, otherwise the design starting value.
+        """
         defaults = {
             "max_turns": 40,
             "timeout_s": 1800,
@@ -220,7 +241,20 @@ class Project:
             "max_changed_lines": 400,
             "gate_timeout_s": 900,
         }
-        return self.bounds.get(name, defaults[name])
+        own = self.bounds.get("routes", {}).get(route, {})
+        return own.get(name, self.bounds.get(name, defaults[name]))
+
+    def attempts(self, route: str) -> int:
+        """Returns the number of attempts a route gets on one task before escalation.
+
+        Args:
+            route: Name of the route.
+
+        Returns:
+            The route's own `attempts` when the settings give one, otherwise
+            the project's `attempts_per_route`.
+        """
+        return int(self.bounds.get("routes", {}).get(route, {}).get("attempts", self.attempts_per_route))
 
     @property
     def gate_commands(self) -> list[str]:
@@ -655,6 +689,23 @@ def _indent(text: str) -> str:
     return "\n".join("    " + line for line in text.splitlines())
 
 
+def _set_context(route: worker.Route, entry: dict) -> None:
+    """Tells a local route's workers how large the server's context is.
+
+    A worker shortens its conversation before it reaches the size it was
+    told. A worker told a larger size than the server has sends prompts the
+    server cannot hold.
+
+    Args:
+        route: Route to change in place.
+        entry: The route's table in the project settings. Its
+            `context_tokens` is the size in tokens; without it the route
+            keeps the launcher's default.
+    """
+    if "context_tokens" in entry:
+        route.extra_env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(int(entry["context_tokens"]))
+
+
 def _route(project: Project, name: str) -> worker.Route:
     """Turns a route name into the launcher's description of that route.
 
@@ -669,11 +720,13 @@ def _route(project: Project, name: str) -> worker.Route:
             base_url=project.local.get("base_url", worker.LOCAL_BASE_URL),
         )
         route.expect = dict(project.local.get("expect", {}))
+        _set_context(route, project.local)
         return route
     if name in project.models:
         entry = project.models[name]
         route = worker.local_route(model=entry["model"], base_url=entry["base_url"], name=name)
         route.expect = dict(entry.get("expect", {}))
+        _set_context(route, entry)
         return route
     if name in CLAUDE_ROUTES:
         return worker.Route(name=name, model=name, local=False)
@@ -932,13 +985,6 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
     base_record = baseline(project, base)
     store = project.lw / "records" / "attempts.jsonl"
     run_dir = project.lw / "runs" / task.id
-    bounds = worker.Bounds(
-        max_turns=int(project.bound("max_turns")),
-        timeout_s=float(project.bound("timeout_s")),
-        stall_turns=int(project.bound("stall_turns")),
-        repeat_calls=int(project.bound("repeat_calls")),
-        idle_s=float(project.bound("idle_s")),
-    )
     window = int(project.routing.get("window", 10))
     min_yield = float(project.routing.get("min_yield", 0.5))
 
@@ -983,7 +1029,15 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
                  "detail": f"first-pass yield {fpy:.0%} over the last {count} {task.kind} tasks"}
             )
             continue
-        limit = project.attempts_per_route
+        limit = project.attempts(route_name)
+        # Limits are read per route: a slow model needs more time than a fast one.
+        bounds = worker.Bounds(
+            max_turns=int(project.bound("max_turns", route_name)),
+            timeout_s=float(project.bound("timeout_s", route_name)),
+            stall_turns=int(project.bound("stall_turns", route_name)),
+            repeat_calls=int(project.bound("repeat_calls", route_name)),
+            idle_s=float(project.bound("idle_s", route_name)),
+        )
         gate_retries = int(project.routing.get("gate_retries", 1))
         route_attempt = 0
         while route_attempt < limit:

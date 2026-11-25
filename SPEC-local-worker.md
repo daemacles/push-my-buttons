@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 15)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 16)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -157,6 +157,24 @@ Jim asked for GLM 5.3 Flash and DeepSeek V4.1 Flash as further routes, tried on 
 - These are one run per task and model. They show that each variant can do these two tasks, not a pass rate.
 - Files: the DeepSeek UD-IQ3_S weights and the Q5_K table are on the NVMe drive under `/mnt/win_f/llms/models/unsloth`; GLM, DeepSeek UD-Q8_K_XL and the UD-Q4_K_XL weights are on cold storage under `/mnt/coldstorage/llms/models/unsloth`.
 
+**A layout B permutation on llama.cpp with Unsloth's dynamic v3.1 files (measured 2026-11-25)**
+Jim asked for one more arrangement of layout B: Qwen 3.8 Flash-Next on the RTX 4090 and Qwen 3.8 27B on the two Ada cards, both with a 131,072-token context, their draft heads on, and Unsloth's recommended thinking-mode sampling at the highest reasoning effort. Jim stopped the test before the last runs ended and asked for the original layout B back; tuning of these models is put off.
+
+| Model and files | Where | Reading, tokens/s | Writing, tokens/s | Bridge | Session |
+| --- | --- | --- | --- | --- | --- |
+| Qwen 3.8 Flash-Next, UD-Q5_K_XL with its Q8_0 engram table, shared draft head at Q4_K_M, 158 GB | RTX 4090 and RAM, port 8092 | 62 to 65 | 17 to 19 | passed, 61 min, 67 turns, $0.062 | passed, 58 min, 54 turns, $0.058 |
+| Qwen 3.8 27B, UD-Q8_K_XL, draft head at Q4_0, 31.5 GB | both Ada cards, 19.1 / 18.3 GB, port 8091 | about 320 | 16 to 19 in the probe, 11.4 over the task runs | stopped at 1 hour twice, no file changed, $0.066 and $0.065 | stopped at 1 hour twice; the second attempt's code failed to compile on one lint error; $0.063 and $0.059 |
+
+- Sampling for both: temperature 1.0, top_p 0.95, top_k 20, min_p 0, no presence penalty, `reasoning_effort` `xhigh`. This is not the temperature of 0.1 used in every other run since 2026-11-23, so these results differ from the others in more than the model files.
+- Runtime: Flash-Next ran on Unsloth's llama.cpp build b12631, because the upstream build cannot load its shared draft head. The 27B model ran on upstream llama.cpp b12733, built on 2026-11-25 with the CUDA 13.3 toolkit under `/mnt/win_f/llms/llama.cpp-builds/upstream`. The commands are `serving/llama-qwen38-next-4090.sh` and `serving/llama-qwen38-27b-ada.sh`.
+- Flash-Next loading variants, reading / writing in tokens per second: memory-mapped 32 to 38 / 17 to 20; weights read into RAM 62 to 65 / 17 to 19; RAM with the card-side expert cache 60 / 5; memory-mapped with that cache 27 / 2 to 3. The cache had about 4.5 GB of the card. The task runs used weights in RAM. The probes are in `results/llama-probes.jsonl`.
+- Limits: the 27B runs had a 1-hour time limit and two attempts, which the orchestrator had set before any task measurement. All four attempts were still reading and thinking when stopped; the server generated for 94% of the four hours. Flash-Next ran afterwards with a 4-hour limit and one attempt and needed about one hour per task. A second 27B bridge run with the 4-hour limit was stopped by Jim after 1 h 45 min, unfinished; it has no attempt record.
+- The 27B result therefore shows that this model at this reasoning effort does not finish these tasks in one hour. It does not show whether it can do them.
+- Cost: the processors' and the memory's power is now measured from the kernel's energy counters, which Jim made readable on 2026-11-25. Only board, drives and fans remain an estimate, 60 W in `bin/power_cost.py`. Figures before this date estimated everything but the cards and are not directly comparable. Per-attempt figures are in `results/layout-b2-attempts-2026-11-25.jsonl`.
+- No tool call in the six recorded transcripts names the off-limits file. All attempts had the library reference. No Claude route was used. The branches `lw/t10-bridge-a19` and `lw/t11-session-a18` are measurements and are not merged.
+- Afterwards the original layout B was started again on Strata, with one change Jim asked for: the fast model's context is 131,072 tokens in place of 65,536 (`serving/strata-qwen36-4090-128k.json`). It loads in 23.5 GB of the RTX 4090's 24.6 GB with the desktop running. No task has run on it yet.
+- Fast route context: until this date the supervisor told every local worker it had 120,000 tokens while the fast server held 65,536, and five fast attempts of 2026-11-23 reached 62,000 to 64,000 prompt tokens. A route can now state its server's context size.
+
 **Not available / not done**
 - What Claude worker runs cost against the plan's usage limits is still unmeasured (OI-6).
 - More than one worker at a time is not built and not measured (deliverable 6).
@@ -291,7 +309,7 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-24 17:55 PST. Section 2 gained the layout A runs of GLM 5.3 Flash and DeepSeek V4.1 Flash on llama.cpp. New parts: the server scripts `serving/llama-*.sh`, the power logger `bin/powerlog.py`, the cost calculator `bin/power_cost.py` and the speed probe `bin/llama_probe.sh`. The supervisor itself did not change. Layout B is serving again.
+**Last updated:** 2026-11-25 10:10 PST. Section 2 gained a layout B permutation on llama.cpp. The supervisor gained per-route limits and attempt counts (`[bounds.routes.NAME]`) and a per-route `context_tokens` setting. `bin/powerlog.py` now measures processor and memory power. New parts: `bin/lw_follow.py`, which prints a running worker's thinking, tool calls and tool results; two server scripts `serving/llama-qwen38-*.sh`; an upstream llama.cpp build. Layout B is serving again on Strata, the fast model now with a 131,072-token context.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -420,7 +438,7 @@ The acceptance and regression commands run inside the same sandbox, because they
 **When an attempt fails**
 
 - Routes are tried in the order the project lists. Under layout (b) that is `fast`, `local`, `sonnet`, `orchestrator`, `jim`.
-- Each worker route gets a set number of attempts, given by `attempts_per_route`. A route gets one more when an attempt failed only `project_gate`.
+- Each worker route gets a set number of attempts, given by `attempts_per_route`, or by `attempts` in the route's own `[bounds.routes.NAME]` table, which can also hold that route's time limits. A route gets one more when an attempt failed only `project_gate`.
 - The next attempt's prompt carries the name of the failed check and its output (CHK-6).
 - Reaching `orchestrator` or `jim` ends the run. The supervisor writes a note into `.lw/inbox/` in the form DOC-3 requires: what is needed from the reader, the part of this appendix concerned, what was tried, and the files to open first, followed by the goal and each attempt's output. For `jim` it also raises a desktop notification.
 - `lw run --routes R,R,...` sets the route order for one run, in place of the task's and the project's. It is how one model is measured on a task without a more capable route taking the task over.
@@ -526,3 +544,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 13 | 2026-11-23 | Six supervisor changes recorded in Appendix A (A.1, A.4, A.5, A.6): the three faults of milestone 2 fixed, hand-off notes in the form of DOC-3, server settings recorded and checked per attempt, and library documentation built for workers in place of interface notes in task text. No requirement changed. |
 | 14 | 2026-11-23 | Section 2 records three rerun passes of two milestone 2 tasks on the local models: with the library reference, without it, and with the fast model's presence penalty removed. No requirement changed. |
 | 15 | 2026-11-24 | Section 2 records GLM 5.3 Flash and DeepSeek V4.1 Flash on layout A with llama.cpp: speeds, results on two tasks and electricity cost. No requirement changed. |
+| 16 | 2026-11-25 | Section 2 records Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp with Unsloth's dynamic v3.1 files, and the fast model's larger context. Appendix A records per-route limits, the route context setting, measured processor power and the transcript viewer. No requirement changed. |

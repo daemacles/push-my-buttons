@@ -3,9 +3,10 @@
 
 The log comes from `powerlog.py`. Each attempt in a project's attempt records
 is matched to the samples taken between its start and its end. The cards'
-energy is measured. The energy of the rest of the machine is an estimate from
-the processors' load, with the constants below, because the processors' power
-cannot be read without root on this machine.
+energy is measured. In a log that has the `cpu_watts` column, the energy of
+the processors and the memory is measured too, and only the remainder of the
+machine is an estimate. In an older log, everything but the cards is estimated
+from the processors' load. The constants below hold the estimates.
 
 Usage:
     python3 bin/power_cost.py POWER.csv ATTEMPTS.jsonl [SINCE_ISO_DATE]
@@ -31,6 +32,11 @@ REST_IDLE_W = 150.0
 #: processors are rated at 205 W each by Intel.
 REST_FULL_LOAD_EXTRA_W = 330.0
 
+#: Estimated watts drawn by what neither the cards' nor the processors'
+#: counters cover: board, drives and fans.
+#: RATIONALE-UNKNOWN: not measured; is a wall meter available?
+REST_UNMEASURED_W = 60.0
+
 #: Estimated share of wall power that reaches the components.
 PSU_EFFICIENCY = 0.90
 
@@ -39,55 +45,64 @@ def load_power(path: Path) -> tuple[list[float], list[float], list[float]]:
     """Reads a power log.
 
     Args:
-        path: File written by `powerlog.py`.
+        path: File written by `powerlog.py`, with or without the `cpu_watts`
+            column.
 
     Returns:
         Three lists of equal length: sample time in seconds since the epoch,
-        watts of all cards together, and the processors' load from 0 to 1.
+        watts of all cards together, and watts of the rest of the machine.
+        The last is measured processor and memory power plus
+        `REST_UNMEASURED_W` where the log has it, and otherwise the estimate
+        from the processors' load.
     """
-    times, gpu, load = [], [], []
-    for line in path.read_text(encoding="ascii").splitlines()[1:]:
+    times, gpu, rest = [], [], []
+    lines = path.read_text(encoding="ascii").splitlines()
+    measured = "cpu_watts" in lines[0].split(",")
+    first_gpu = 3 if measured else 2
+    for line in lines[1:]:
         parts = line.split(",")
-        if len(parts) < 3:
+        if len(parts) <= first_gpu:
             continue
         times.append(float(parts[0]))
-        load.append(float(parts[1]))
-        gpu.append(sum(float(x) for x in parts[2:]))
-    return times, gpu, load
+        if measured and parts[2]:
+            rest.append(float(parts[2]) + REST_UNMEASURED_W)
+        else:
+            rest.append(REST_IDLE_W + REST_FULL_LOAD_EXTRA_W * float(parts[1]))
+        gpu.append(sum(float(x) for x in parts[first_gpu:]))
+    return times, gpu, rest
 
 
-def energy(times: list[float], gpu: list[float], load: list[float], start: float, end: float) -> dict | None:
+def energy(times: list[float], gpu: list[float], rest: list[float], start: float, end: float) -> dict | None:
     """Sums the energy between two moments.
 
     Args:
         times: Sample times in seconds since the epoch, ascending.
         gpu: Watts of all cards at each sample.
-        load: Processors' load at each sample, from 0 to 1.
+        rest: Watts of the rest of the machine at each sample.
         start: Start of the period in seconds since the epoch.
         end: End of the period in seconds since the epoch.
 
     Returns:
         None when the log covers less than nine tenths of the period.
-        Otherwise the measured card energy and the estimated wall energy in
-        kilowatt-hours, the mean card watts, the mean load, and the cost in
-        dollars at `PRICE_PER_KWH`.
+        Otherwise the card energy and the wall energy in kilowatt-hours, the
+        mean watts of the cards and of the rest of the machine, and the cost
+        in dollars at `PRICE_PER_KWH`.
     """
     lo, hi = bisect.bisect_left(times, start), bisect.bisect_right(times, end)
     if hi - lo < 2 or times[hi - 1] - times[lo] < 0.9 * (end - start):
         return None
-    gpu_j = rest_j = load_sum = 0.0
+    gpu_j = rest_j = 0.0
     for i in range(lo + 1, hi):
         dt = times[i] - times[i - 1]
         gpu_j += gpu[i] * dt
-        rest_j += (REST_IDLE_W + REST_FULL_LOAD_EXTRA_W * load[i]) * dt
-        load_sum += load[i] * dt
+        rest_j += rest[i] * dt
     span = times[hi - 1] - times[lo]
     wall_kwh = (gpu_j + rest_j) / PSU_EFFICIENCY / 3.6e6
     return {
         "gpu_kwh": round(gpu_j / 3.6e6, 4),
         "wall_kwh_est": round(wall_kwh, 4),
         "gpu_w_mean": round(gpu_j / span, 1),
-        "cpu_load_mean": round(load_sum / span, 3),
+        "rest_w_mean": round(rest_j / span, 1),
         "cost_usd_est": round(wall_kwh * PRICE_PER_KWH, 4),
     }
 
@@ -106,7 +121,7 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3):
         print(__doc__, file=sys.stderr)
         return 2
-    times, gpu, load = load_power(Path(argv[0]))
+    times, gpu, rest = load_power(Path(argv[0]))
     since = argv[2] if len(argv) == 3 else ""
     for line in Path(argv[1]).read_text(encoding="utf-8").splitlines():
         rec = json.loads(line)
@@ -114,7 +129,7 @@ def main(argv: list[str]) -> int:
             continue
         # An attempt's date is the local time at which it started.
         start = time.mktime(time.strptime(rec["date"], "%Y-%m-%dT%H:%M:%S"))
-        used = energy(times, gpu, load, start, start + float(rec.get("wall_s") or 0))
+        used = energy(times, gpu, rest, start, start + float(rec.get("wall_s") or 0))
         if used is None:
             continue
         keys = ("date", "task", "n", "route", "model", "passed", "check_failed", "wall_s", "num_turns", "input_tokens", "output_tokens")

@@ -535,3 +535,27 @@ def test_route_order_can_be_set_for_one_run(project, capsys):
     assert [a["route"] for a in outcome["attempts"]] == ["bad"] and outcome["waiting_on"] == "jim"
     assert supervisor.main(["--project", str(project.root), "run", "fix-sub"]) == 0
     capsys.readouterr()
+
+
+def test_route_can_have_its_own_limits_and_attempts(project):
+    # A slow route gets its own limits; what it does not give comes from the
+    # project's `[bounds]`, and other routes are unaffected.
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    project.bounds = {"timeout_s": 60, "idle_s": 0, "routes": {"silent": {"idle_s": 2, "attempts": 2}}}
+    assert project.bound("idle_s", "silent") == 2
+    assert project.bound("idle_s", "good") == 0
+    assert project.bound("timeout_s", "silent") == 60
+    assert project.attempts("silent") == 2 and project.attempts("good") == 1
+    outcome = _run(project, ["silent", "good", "jim"])
+    assert [(a["route"], a["check_failed"]) for a in outcome["attempts"]] == [
+        ("silent", "bound:idle"), ("silent", "bound:idle"), ("good", "")]
+    assert outcome["state"] == "passed"
+
+
+def test_route_can_state_the_servers_context_size(project):
+    # The worker must be told the size of the server it talks to, not one size for all.
+    project.models = {"small": {"base_url": "http://localhost:1", "model": "m", "context_tokens": 60000}}
+    route = supervisor._route(project, "small")
+    assert worker.worker_env(route)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "60000"
+    project.models["small"].pop("context_tokens")
+    assert worker.worker_env(supervisor._route(project, "small"))["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "120000"
