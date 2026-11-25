@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 18)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 19)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -175,6 +175,28 @@ Jim asked for one more arrangement of layout B: Qwen 3.8 Flash-Next on the RTX 4
 - Afterwards the original layout B was started again on Strata, with one change Jim asked for: the fast model's context is 131,072 tokens in place of 65,536 (`serving/strata-qwen36-4090-128k.json`). It loads in 23.5 GB of the RTX 4090's 24.6 GB with the desktop running. No task has run on it yet.
 - Fast route context: until this date the supervisor told every local worker it had 120,000 tokens while the fast server held 65,536, and five fast attempts of 2026-11-23 reached 62,000 to 64,000 prompt tokens. A route can now state its server's context size.
 
+**Milestone 3 of turtle with two workers at once (measured 2026-11-25)**
+
+Five tasks in three waves, on layout B on Strata: the fast model at 131,072 tokens of context on the RTX 4090, the large model on both Adas. Within waves 1 and 2 one task ran on each model at the same time, each in its own `lw run`. All attempts had the library reference. Costs are estimates from the power log and count the whole machine's draw for each attempt, so two attempts that overlapped each carry the other's share too.
+
+| Task | Attempt | Route | Result | Minutes | Turns | Cost estimate |
+| --- | --- | --- | --- | --- | --- | --- |
+| t14-layout | 1 | fast | passed | 4.3 | 17 | $0.005 |
+| t15-app | 1 | large | passed | 14.9 | 45 | $0.017 |
+| t16-screen | 1 | fast | stopped at the 40 min limit | 40.0 | 9 | $0.057 |
+| t16-screen | 2 | fast | stopped at the 40 min limit | 40.0 | 11 | $0.058 |
+| t16-screen | 3 | large | passed | 22.8 | 30 | $0.032 |
+| t17-term | 1 | large | stopped at the 45 min limit | 45.0 | 25 | $0.064 |
+| t17-term | 2 | large | stopped at the 45 min limit; its work was merged | 45.0 | 32 | $0.062 |
+| t18-run | 1 | large | failed a regression test | 13.8 | 55 | $0.015 |
+| t18-run | 2 | large | passed | 18.0 | 60 | $0.020 |
+
+- Parallel runs: no fault of the supervisor showed. No attempt waited for a server in wave 1. In wave 2 the third attempt of t16-screen waited 600 s for the large model, which t17-term was using.
+- Fast model at 131,072 tokens: it wrote about 93 tok/s at the start of a conversation and 9 to 10 tok/s once the conversation was long. Both failed attempts of t16-screen ended inside one turn of 12,000 and 22,000 tokens at that speed. At 65,536 tokens the same model had written a 22,000-token turn at 31 tok/s. Where between the two sizes the speed falls is not measured.
+- Orchestrator faults: (1) one acceptance check of t17-term could not be met by a correct renderer, which cost both of its attempts; the check was corrected and the second attempt's work then passed every check unchanged. A third attempt, on the fast model, was stopped by hand and has no record. (2) The text of t18-run did not mention an older test of the binary that the task changes the ground for, which cost its first attempt.
+- Review (CHK-7): six defects found in five tasks and fixed before merging; t17-term has no review record because its run was stopped by hand.
+- No tool call in any recorded transcript of these tasks names the off-limits file. No Claude route was used.
+
 **Not available / not done**
 - What Claude worker runs cost against the plan's usage limits is still unmeasured (OI-6).
 - More than one worker at a time is built for separate tasks since 2026-11-25 and not yet measured (deliverable 6). Jim asked on that date for two workers at once, one on each model, from milestone 3 of the first project onward.
@@ -309,7 +331,7 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-25 10:06 PST. Section 2 gained a layout B permutation on llama.cpp. The supervisor gained per-route limits and attempt counts (`[bounds.routes.NAME]`) and a per-route `context_tokens` setting. `bin/powerlog.py` now measures processor and memory power. New parts: `bin/lw_follow.py`, which prints a running worker's thinking, tool calls and tool results, for the task given with `--task` or chosen from a prompt when several workers run; two server scripts `serving/llama-qwen38-*.sh`; an upstream llama.cpp build. Layout B is serving again on Strata, the fast model now with a 131,072-token context. `PERMUTATIONS.md` lists every model and layout permutation tested or still to test. Draft 18: the supervisor allows several runs in one project at once.
+**Last updated:** 2026-11-25 12:45 PST. Draft 19: section 2 gained the measurements of turtle's milestone 3, run with two workers at once. Workers now emit their output piece by piece and every transcript line carries its time of arrival. `bin/lw_follow.py` prints that output as it is written, for the task given with `--task` or chosen from a prompt when several workers run; each section starts with the time, the turn number, the prompt size and the last turn's writing speed, and each turn ends with its own figures. Layout B is serving on Strata, the fast model with a 131,072-token context, at which it is slow in long conversations. `PERMUTATIONS.md` lists every model and layout permutation tested or still to test.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -343,7 +365,7 @@ Paths are relative to `~/programming/push-my-buttons` unless they start with `.l
 | **Jim** | Decides requirements, trade-offs and merges to `main`. Receives what no other part could resolve, in the form DOC-3 requires. | Section 3 of this spec, under Roles; `.lw/inbox/jim/` |
 | **Orchestrator** | An interactive Claude Code session on the Fable model, talking to Anthropic. Plans, writes task files and acceptance tests, runs the supervisor, reviews passed work against the goal, and takes over tasks the workers fail. | `HANDOFF.md`; `.lw/tasks/`; `.lw/inbox/orchestrator/` |
 | **Supervisor** | A Python program the orchestrator runs as a command. It contains no model. One `lw run` process takes one task at a time through the steps in A.4 and never merges; several such processes may run in one project at once on different tasks. | `lw/supervisor.py`; `tests/test_supervisor.py` for its behaviour case by case; `.lw/project.toml` for a project's settings |
-| **Worker** | A headless Claude Code process, started by the supervisor for one attempt and ended with it. Which model answers it is set by its route. | `lw/worker.py`; a run's transcript in `.lw/runs/<task>/` |
+| **Worker** | A headless Claude Code process, started by the supervisor for one attempt and ended with it. Which model answers it is set by its route. It is asked for its output piece by piece as the model writes it, and the supervisor adds the time of arrival to every transcript line as `lw_time`, in seconds since the epoch. | `lw/worker.py`; a run's transcript in `.lw/runs/<task>/` |
 | **Sandbox** | The confinement around a worker and around the check commands. Decides what they can write, and which listed paths they cannot read. | `lw/sandbox.py` |
 | **Route** | Names where a worker's requests go. `fast` and `local` are the two local model servers. `haiku` and `sonnet` are Claude models on Jim's subscription sign-in. `orchestrator` and `jim` are not workers: reaching one hands the task to that party. | `routes` and `[models.*]` in `.lw/project.toml` |
 | **Model servers** | Two Strata processes. The fast model, Qwen3.6-35B-A3B at 4-bit, is on the RTX 4090 at port 8082. The large model, Qwen3.8-Flash-Next at 8-bit, is on the two Ada cards plus RAM at port 8080. Both offer the Anthropic Messages API, which is why Claude Code can use them unchanged. | `HANDOFF.md` for the start commands; `serving/` and `/mnt/win_f/llms/Strata/terminal/` for the configs and logs |
@@ -547,3 +569,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 16 | 2026-11-25 | Section 2 records Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp with Unsloth's dynamic v3.1 files, and the fast model's larger context. Appendix A records per-route limits, the route context setting, measured processor power and the transcript viewer. No requirement changed. |
 | 17 | 2026-11-25 | A.4 states the starting limits for a route without a task result. `PERMUTATIONS.md` added. |
 | 18 | 2026-11-25 | Appendix A records that several supervisor runs may work in one project at once, with locks per task, per model server, for the baseline and for git bookkeeping. Jim asked for parallel workers from milestone 3 onward. |
+| 19 | 2026-11-25 | Section 2 records turtle's milestone 3 with two workers at once and the fast model's speed at the larger context. Appendix A records piece-by-piece worker output, time stamps on transcript lines and the viewer's figures. |
