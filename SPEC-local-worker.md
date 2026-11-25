@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 14)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 15)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is already measured and working, and what to do next. It replaces a long design conversation you cannot see.
 
@@ -137,6 +137,26 @@ The bridge and session tasks of the first project were run again from the commit
 - Reading: with the fast model, the reference separated two passes from two failures, at one run per task. Removing the presence penalty showed no improvement: 1 of 3 runs passed on the first attempt, against 2 of 2 with the penalty. Both are small samples, and neither is a settled rate. The large model passed with and without the reference.
 - The fast server was restarted on `serving/strata-qwen36-pp0.json` for pass 3 and afterwards on its usual config; `/props` reported presence penalty 0.0 during the pass and 1.5 after it.
 
+**Two more models on layout A, served by llama.cpp (measured 2026-11-24)**
+Jim asked for GLM 5.3 Flash and DeepSeek V4.1 Flash as further routes, tried on the same two tasks under pass 1's conditions. *Layout A* here means one model spread over all three cards and system RAM. Each task was run once with a single attempt, a 4-hour time limit and a 1-hour no-output limit, because these models are slow. Both layout B servers were stopped for the runs.
+
+| Model and files | Cards used, GB of 24 / 20 / 20 | Reading, tokens/s | Writing, tokens/s | Bridge | Session |
+| --- | --- | --- | --- | --- | --- |
+| GLM 5.3 Flash, UD-Q6_K_XL, 292 GB | not recorded | 17 | 6.7 to 7.7 | passed, 46 min, 27 turns, $0.042 | passed, 48 min, 23 turns, $0.043 |
+| DeepSeek V4.1 Flash, UD-Q8_K_XL with its own MXFP8 engram table, 508 GB | 22 / 14 / 19 | 9 | 6 | passed, 2 h 39 min, 45 turns, $0.154 | stopped at the 4-hour limit; the committed work passed the gates; $0.239 |
+| DeepSeek V4.1 Flash, UD-IQ3_S weights with the Q5_K engram table, 397 GB | 22 / 19 / 19 | 21.5 | 7.0 | passed, 1 h 58 min, 47 turns, $0.117 | passed, 2 h 41 min, 30 turns, $0.154 |
+
+- Runtime: the llama.cpp build b12631 that Unsloth's tool installed in `~/.unsloth/llama.cpp`, used unchanged, with the CUDA 13 libraries of Strata's Python environment. The commands are the scripts `serving/llama-*.sh`. Sampling: temperature 0.1, top_p 0.95, top_k 20, reasoning high, context 131,072 tokens.
+- Cost is electricity at $0.12 per kWh, set by Jim. The cards' energy is measured with `nvidia-smi` every 2 seconds (`bin/powerlog.py`); they drew about 170 to 176 W together on average. The rest of the machine is an estimate from the processors' load with the constants in `bin/power_cost.py`, because processor power cannot be read without root. The estimate is about two thirds of each figure. Per-attempt figures are in `results/layout-a-attempts-2026-11-24.jsonl`. The layout B passes of 2026-11-23 were not logged for power, so no cost exists for them.
+- GLM settings: memory-mapped weights gave 4 tokens/s for both reading and writing; reading the weights into RAM (`--load-mode none`) and drafting two tokens with the model's own draft head gave the figures above. The card-side expert cache needs one card with about 16 GB to spare and could not be used. The seven probes are in `results/llama-probes.jsonl`.
+- DeepSeek settings: the guide's `--override-tensor "per_layer_token_embd.weight=CPU"` stops this build's automatic fit, and the load then fails for lack of card memory. Without it the fit places the model itself and reads the engram table's rows from the NVMe drive on demand. The server disables one fused DeepSeek operation when layers are split over cards.
+- The engram notes in Unsloth's repository say that builds from b12233 read MXFP8 tables wrongly without an error unless they contain a particular fix. Whether this build contains it was not established. The 8-bit variant answered test questions correctly and passed the bridge task, which does not settle it.
+- The 8-bit DeepSeek session attempt re-read its prompt from the start several times, by the server log. The worker's small side requests share the server's single prompt cache with the main conversation.
+- UD-Q4_K_XL weights with the Q5_K table were downloaded and not run: Jim made that run conditional on UD-IQ3_S failing.
+- No tool call in any of the six transcripts names the off-limits file. All six attempts had the library reference. No Claude route was used.
+- These are one run per task and model. They show that each variant can do these two tasks, not a pass rate.
+- Files: the DeepSeek UD-IQ3_S weights and the Q5_K table are on the NVMe drive under `/mnt/win_f/llms/models/unsloth`; GLM, DeepSeek UD-Q8_K_XL and the UD-Q4_K_XL weights are on cold storage under `/mnt/coldstorage/llms/models/unsloth`.
+
 **Not available / not done**
 - What Claude worker runs cost against the plan's usage limits is still unmeasured (OI-6).
 - More than one worker at a time is not built and not measured (deliverable 6).
@@ -271,7 +291,7 @@ In this order, one at a time (HOW-1). Files go in `$HOME/programming/push-my-but
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-23 18:05 PST. Section 2 gained the three rerun passes of that day; the system itself did not change after 09:35. The supervisor changed: reruns keep earlier records, reviews of earlier passes and takeovers, a stall rule that counts reading, hand-off notes in the form of DOC-3, server settings recorded and checked, and library documentation for workers. Jim lowered both servers' default sampling temperature to 0.1 (section 2).
+**Last updated:** 2026-11-24 17:55 PST. Section 2 gained the layout A runs of GLM 5.3 Flash and DeepSeek V4.1 Flash on llama.cpp. New parts: the server scripts `serving/llama-*.sh`, the power logger `bin/powerlog.py`, the cost calculator `bin/power_cost.py` and the speed probe `bin/llama_probe.sh`. The supervisor itself did not change. Layout B is serving again.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -505,3 +525,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 12 | 2026-11-23 | META-1 added with its verification: a report on working conditions at every milestone. Section 2 records the sampling temperature the workers ran at in milestones 1 and 2, and Jim's change of it. |
 | 13 | 2026-11-23 | Six supervisor changes recorded in Appendix A (A.1, A.4, A.5, A.6): the three faults of milestone 2 fixed, hand-off notes in the form of DOC-3, server settings recorded and checked per attempt, and library documentation built for workers in place of interface notes in task text. No requirement changed. |
 | 14 | 2026-11-23 | Section 2 records three rerun passes of two milestone 2 tasks on the local models: with the library reference, without it, and with the fast model's presence penalty removed. No requirement changed. |
+| 15 | 2026-11-24 | Section 2 records GLM 5.3 Flash and DeepSeek V4.1 Flash on layout A with llama.cpp: speeds, results on two tasks and electricity cost. No requirement changed. |
