@@ -53,6 +53,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -1032,6 +1033,8 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
     Returns:
         The task's outcome, which is also written to the outcomes directory.
         Its ``state`` is ``passed`` or ``handed_off`` and describes this run.
+        An interrupted run does not return; the outcome it writes has the
+        state ``interrupted``.
         A passed task names its branch and its review level. A handed-off
         task names who has it and the check that failed last. ``attempts``
         lists the attempts of every run, oldest first, each with the number
@@ -1041,6 +1044,11 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
         FileNotFoundError: The task file does not exist.
         ValueError: The task file is incomplete or names an unknown route.
         BusyError: Another run of the same task is under way.
+        KeyboardInterrupt: The run was interrupted. Before this is raised
+            again, the worker is stopped, the attempt under way is recorded
+            with the failed check ``interrupted`` and a patch of its work,
+            its working copy is removed, and the outcome is written. The
+            task can then be run again or reviewed as a takeover.
     """
     with _locked(project, f"task-{task_id}", wait=False):
         return _run_task(project, task_id, base, routes)
@@ -1078,82 +1086,162 @@ def _run_task(project: Project, task_id: str, base: str | None, routes: list[str
         attempts.append(rec)
         outcome["attempts"] = earlier + attempts
 
-    for route_name in routes or task.routes or project.routes:
-        if route_name in HANDOFF_ROUTES:
-            note = _handoff(project, task, route_name, attempts)
-            outcome.update(
-                state="handed_off",
-                waiting_on=route_name,
-                note=str(note),
-                check_failed=attempts[-1]["check_failed"] if attempts else "",
-            )
-            break
-        route = _route(project, route_name)
-        # A route that keeps failing this kind of task is skipped (CHK-8).
-        fpy, count = records.first_pass_yield(store, route_name, task.kind, window)
-        if count >= window and fpy < min_yield:
-            _record(
-                {"route": route_name, "route_attempt": 0, "passed": False, "check_failed": "route_skipped",
-                 "detail": f"first-pass yield {fpy:.0%} over the last {count} {task.kind} tasks"}
-            )
-            continue
-        limit = project.attempts(route_name)
-        # Limits are read per route: a slow model needs more time than a fast one.
-        bounds = worker.Bounds(
-            max_turns=int(project.bound("max_turns", route_name)),
-            timeout_s=float(project.bound("timeout_s", route_name)),
-            stall_turns=int(project.bound("stall_turns", route_name)),
-            repeat_calls=int(project.bound("repeat_calls", route_name)),
-            idle_s=float(project.bound("idle_s", route_name)),
-        )
-        gate_retries = int(project.routing.get("gate_retries", 1))
-        route_attempt = 0
-        while route_attempt < limit:
-            route_attempt += 1
-            n += 1
-            name = f"{task.id}-a{n}"
-            rec = _attempt(project, task, route, route_attempt, name, base, base_record, bounds, run_dir, attempts)
-            rec.update(n=n)
-            _record(rec)
-            records.append(store, rec)
-            if rec["passed"]:
-                passed_so_far = sum(1 for r in records.load(store) if r.get("passed"))
-                every = int(project.routing.get("close_review_every", 5))
+    def _save() -> None:
+        """Writes the outcome to the outcomes directory."""
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(outcome, indent=1), encoding="utf-8")
+
+    # The attempt whose worker or checks are running now, empty between attempts.
+    under_way: dict = {}
+    try:
+        for route_name in routes or task.routes or project.routes:
+            if route_name in HANDOFF_ROUTES:
+                note = _handoff(project, task, route_name, attempts)
                 outcome.update(
-                    state="passed",
-                    route=route_name,
-                    branch=rec["branch"],
-                    commit=rec["commit"],
-                    # Passing is not the same as correct: every passed task
-                    # waits for a comparison with its goal (CHK-7).
-                    review="close" if every and passed_so_far % every == 0 else "normal",
-                    waiting_on="orchestrator-review",
+                    state="handed_off",
+                    waiting_on=route_name,
+                    note=str(note),
+                    check_failed=attempts[-1]["check_failed"] if attempts else "",
                 )
                 break
-            if rec["check_failed"] == "settings":
-                # A server set up differently from what the project expects is
-                # a fault of the set-up, not of the model. Passing the task to
-                # a more capable route would hide it and spend that route.
-                note = _handoff(project, task, "orchestrator", attempts)
-                outcome.update(state="handed_off", waiting_on="orchestrator", note=str(note), check_failed="settings")
+            route = _route(project, route_name)
+            # A route that keeps failing this kind of task is skipped (CHK-8).
+            fpy, count = records.first_pass_yield(store, route_name, task.kind, window)
+            if count >= window and fpy < min_yield:
+                _record(
+                    {"route": route_name, "route_attempt": 0, "passed": False, "check_failed": "route_skipped",
+                     "detail": f"first-pass yield {fpy:.0%} over the last {count} {task.kind} tasks"}
+                )
+                continue
+            limit = project.attempts(route_name)
+            # Limits are read per route: a slow model needs more time than a fast one.
+            bounds = worker.Bounds(
+                max_turns=int(project.bound("max_turns", route_name)),
+                timeout_s=float(project.bound("timeout_s", route_name)),
+                stall_turns=int(project.bound("stall_turns", route_name)),
+                repeat_calls=int(project.bound("repeat_calls", route_name)),
+                idle_s=float(project.bound("idle_s", route_name)),
+            )
+            gate_retries = int(project.routing.get("gate_retries", 1))
+            route_attempt = 0
+            while route_attempt < limit:
+                route_attempt += 1
+                n += 1
+                name = f"{task.id}-a{n}"
+                under_way = {"route": route, "route_attempt": route_attempt, "name": name, "n": n, "began": time.time()}
+                rec = _attempt(project, task, route, route_attempt, name, base, base_record, bounds, run_dir, attempts)
+                rec.update(n=n)
+                _record(rec)
+                records.append(store, rec)
+                under_way = {}
+                if rec["passed"]:
+                    passed_so_far = sum(1 for r in records.load(store) if r.get("passed"))
+                    every = int(project.routing.get("close_review_every", 5))
+                    outcome.update(
+                        state="passed",
+                        route=route_name,
+                        branch=rec["branch"],
+                        commit=rec["commit"],
+                        # Passing is not the same as correct: every passed task
+                        # waits for a comparison with its goal (CHK-7).
+                        review="close" if every and passed_so_far % every == 0 else "normal",
+                        waiting_on="orchestrator-review",
+                    )
+                    break
+                if rec["check_failed"] == "settings":
+                    # A server set up differently from what the project expects is
+                    # a fault of the set-up, not of the model. Passing the task to
+                    # a more capable route would hide it and spend that route.
+                    note = _handoff(project, task, "orchestrator", attempts)
+                    outcome.update(state="handed_off", waiting_on="orchestrator", note=str(note), check_failed="settings")
+                    break
+                if rec["check_failed"] == "launch":
+                    break
+                # Work that passed its own tests and failed only a project-wide
+                # gate is close to done, so the same route gets another try.
+                if rec["check_failed"] == "project_gate" and gate_retries > 0:
+                    gate_retries -= 1
+                    limit += 1
+            if outcome.get("state"):
                 break
-            if rec["check_failed"] == "launch":
-                break
-            # Work that passed its own tests and failed only a project-wide
-            # gate is close to done, so the same route gets another try.
-            if rec["check_failed"] == "project_gate" and gate_retries > 0:
-                gate_retries -= 1
-                limit += 1
-        if outcome.get("state"):
-            break
-    else:
-        note = _handoff(project, task, "jim", attempts)
-        outcome.update(state="handed_off", waiting_on="jim", note=str(note),
-                       check_failed=attempts[-1]["check_failed"] if attempts else "")
+        else:
+            note = _handoff(project, task, "jim", attempts)
+            outcome.update(state="handed_off", waiting_on="jim", note=str(note),
+                           check_failed=attempts[-1]["check_failed"] if attempts else "")
+    except KeyboardInterrupt:
+        # A run stopped by hand must still leave an outcome: without one the
+        # work the orchestrator then finishes itself cannot be reviewed.
+        if under_way:
+            rec = _interrupted_attempt(project, task, under_way["route"], under_way["route_attempt"], under_way["name"],
+                                       under_way["began"], run_dir)
+            rec.update(n=under_way["n"])
+            _record(rec)
+            records.append(store, rec)
+        outcome.update(state="interrupted", waiting_on="orchestrator", check_failed="interrupted")
+        _save()
+        raise
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(outcome, indent=1), encoding="utf-8")
+    _save()
     return outcome
+
+
+def _interrupted_attempt(
+    project: Project,
+    task: Task,
+    route: worker.Route,
+    route_attempt: int,
+    name: str,
+    began: float,
+    run_dir: Path,
+) -> dict:
+    """Records an attempt that an interrupt of the supervisor cut short, and clears it away.
+
+    Args:
+        project: The project's settings.
+        task: The task.
+        route: The worker route the attempt used.
+        route_attempt: Which attempt on this route it was, counted from one.
+        name: Name of the attempt's working copy and branch.
+        began: When the attempt began, in seconds since the epoch. Unlike a
+            finished attempt's ``date``, this includes any wait for a busy
+            model server.
+        run_dir: Directory of this task's transcripts, gate logs and patches.
+
+    Returns:
+        The attempt's record with the failed check ``interrupted``. It holds
+        the turns counted in the transcript when a worker had started, and
+        the patch file when a working copy existed.
+
+    Side effects:
+        Writes the patch, then removes the attempt's working copy and branch.
+    """
+    transcript = run_dir / f"{name}.jsonl"
+    run = worker.WorkerRun(route=route.name, model=route.model, stopped_by="interrupted",
+                           wall_s=round(time.time() - began, 1))
+    if transcript.exists():
+        run.transcript = str(transcript)
+        worker._fill_from_transcript(run, transcript)
+    rec = {
+        "date": datetime.datetime.fromtimestamp(began).isoformat(timespec="seconds"),
+        "task": task.id,
+        "kind": task.kind,
+        "digest": task.digest,
+        "route_attempt": route_attempt,
+        "passed": False,
+        "check_failed": "interrupted",
+        "detail": "the supervisor was interrupted while this attempt was under way; no check judged its work",
+        "reference": bool(project.reference_files()),
+        **run.to_dict(),
+    }
+    rec.pop("result_text", None)
+    worktree = project.lw / "worktrees" / name
+    if worktree.exists():
+        patch = run_dir / f"{name}.patch"
+        _git(worktree, "add", "-A", "-N", check=False)
+        patch.write_text(_git(worktree, "diff", "HEAD", check=False), encoding="utf-8")
+        rec["patch"] = str(patch)
+    _drop_worktree(project, name, keep_branch=False)
+    return rec
 
 
 def _attempt(
@@ -1541,6 +1629,25 @@ def init_project(root: Path) -> None:
         print(f"  `{command}` exit {result['exit']}, {len(result['failing'])} failing lines")
 
 
+def _interrupt_on_signal(signum: int, frame: object) -> None:
+    """Turns a request to stop the process into an interrupt of the run under way.
+
+    Args:
+        signum: The signal received.
+        frame: Where the program was when it arrived. Not used.
+
+    Raises:
+        KeyboardInterrupt: Always, so `run_task` clears up and writes the
+            task's outcome before the process ends.
+
+    Side effects:
+        Further signals of the same kind are ignored, so a second request
+        does not cut the clearing up short.
+    """
+    signal.signal(signum, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
     """Runs the supervisor's command line.
 
@@ -1551,7 +1658,14 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         The process exit status. It is one when a task given to ``run`` did
         not pass, when ``review`` refused the verdict, and when a
-        ``reference`` command failed or none is set. Otherwise it is zero.
+        ``reference`` command failed or none is set. It is 130 when ``run``
+        was interrupted from the keyboard or by SIGTERM; the task under way
+        then has an outcome and the tasks after it are not started.
+        Otherwise it is zero.
+
+    Side effects:
+        While ``run`` works, SIGTERM is handled like an interrupt from the
+        keyboard. The earlier handler is put back before returning.
     """
     ap = argparse.ArgumentParser(prog="lw.supervisor", description="Run coding tasks on checked workers.")
     ap.add_argument("--project", type=Path, default=Path.cwd(), help="the project's main checkout")
@@ -1586,19 +1700,26 @@ def main(argv: list[str] | None = None) -> int:
         # Resolved once, so every task of this run starts from the same commit
         # even if the main checkout moves while the run is in progress.
         base = _git(project.root, "rev-parse", args.base or "HEAD").strip()
-        for task_id in args.tasks:
-            try:
-                outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
-            except BusyError as exc:
-                print(f"lw run: {task_id}: {exc}", file=sys.stderr)
-                ok = False
-                continue
-            last = outcome["attempts"][-1] if outcome["attempts"] else {}
-            if outcome["state"] == "passed":
-                print(f"{task_id}: passed on {outcome['route']} -> {outcome['branch']} (review: {outcome['review']})")
-            else:
-                ok = False
-                print(f"{task_id}: handed off to {outcome['waiting_on']}; last failed check: {last.get('check_failed')}")
+        earlier_handler = signal.signal(signal.SIGTERM, _interrupt_on_signal)
+        try:
+            for task_id in args.tasks:
+                try:
+                    outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
+                except BusyError as exc:
+                    print(f"lw run: {task_id}: {exc}", file=sys.stderr)
+                    ok = False
+                    continue
+                except KeyboardInterrupt:
+                    print(f"{task_id}: interrupted; its outcome records the attempt that was under way", file=sys.stderr)
+                    return 130
+                last = outcome["attempts"][-1] if outcome["attempts"] else {}
+                if outcome["state"] == "passed":
+                    print(f"{task_id}: passed on {outcome['route']} -> {outcome['branch']} (review: {outcome['review']})")
+                else:
+                    ok = False
+                    print(f"{task_id}: handed off to {outcome['waiting_on']}; last failed check: {last.get('check_failed')}")
+        finally:
+            signal.signal(signal.SIGTERM, earlier_handler)
         return 0 if ok else 1
     if args.cmd == "review":
         try:

@@ -16,9 +16,10 @@ import json
 from pathlib import Path
 
 
-# Failed checks of an attempt whose worker never started. Such an attempt says
-# nothing about the model, so it is left out of every yield figure.
-NOT_STARTED = ("launch", "settings")
+# Failed checks of an attempt whose worker never started or was cut short by
+# an interrupt of the supervisor. Such an attempt says nothing about the
+# model, so it is left out of every yield figure.
+NOT_STARTED = ("launch", "settings", "interrupted")
 
 
 def append(store: Path, record: dict) -> None:
@@ -74,7 +75,7 @@ def first_pass_yield(store: Path, route: str, kind: str, last_n: int) -> tuple[f
     Returns:
         The yield as a fraction between zero and one, and the number of tasks
         it rests on. The fraction is 1.0 when the number is zero. Attempts
-        whose worker never started are not counted.
+        whose worker never started or was interrupted are not counted.
     """
     firsts = [r for r in load(store, route, kind) if r.get("route_attempt") == 1 and r.get("check_failed") not in NOT_STARTED][-last_n:]
     if not firsts:
@@ -93,7 +94,7 @@ def summary(store: Path, route: str | None = None, kind: str | None = None) -> l
     Returns:
         One row per route and kind with the attempt count, the pass count, the
         first-pass yield, and the mean wall time in seconds and mean turns of
-        the attempts. Attempts whose worker never started are not counted.
+        the attempts. Attempts whose worker never started or was interrupted are not counted.
     """
     groups: dict[tuple[str, str], list[dict]] = {}
     for rec in load(store, route, kind):

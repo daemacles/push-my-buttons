@@ -60,8 +60,9 @@ class WorkerRun:
         model: Model id the worker was asked to use.
         exit_code: Process exit status. None means the process was killed.
         stopped_by: Why the launcher ended the run early: ``timeout``,
-            ``no_progress``, ``repeat_call`` or ``idle``. Empty when the worker ended by
-            itself.
+            ``no_progress``, ``repeat_call`` or ``idle``, or ``interrupted``
+            when the supervisor itself was stopped. Empty when the worker
+            ended by itself.
         wall_s: Wall-clock duration of the process in seconds.
         num_turns: Turns the worker reported. For a worker that was stopped
             and wrote no result line, the turns counted in its event stream.
@@ -332,6 +333,9 @@ def run_worker(
     Raises:
         ModelNotLoadedError: The route is local and its model is not loaded.
             No process is started in that case.
+        KeyboardInterrupt: The caller was interrupted while the worker ran.
+            The worker is stopped first, and the transcript keeps what it
+            had printed.
     """
     bounds = bounds or Bounds()
     if route.local and route.command is None:
@@ -377,7 +381,13 @@ def run_worker(
             text=True,
             start_new_session=True,
         )
-        run.stopped_by = _watch(proc, out, cwd, bounds, start)
+        try:
+            run.stopped_by = _watch(proc, out, cwd, bounds, start)
+        except KeyboardInterrupt:
+            # The worker has a session of its own, so an interrupt of the
+            # supervisor does not reach it and it would run on unwatched.
+            _end(proc, kill=True)
+            raise
     run.wall_s = round(time.monotonic() - start, 1)
     run.exit_code = proc.returncode if not run.stopped_by else None
     _fill_from_transcript(run, transcript)
@@ -475,7 +485,22 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
         if bounds.repeat_calls and repeats >= bounds.repeat_calls:
             reason = "repeat_call"
             break
-    if reason:
+    _end(proc, kill=bool(reason))
+    return reason
+
+
+def _end(proc: subprocess.Popen, kill: bool) -> None:
+    """Waits for a worker to end, after stopping it when asked.
+
+    Args:
+        proc: The worker, started in a session of its own.
+        kill: True asks the worker and its child processes to stop first.
+            False only waits, for a worker that is ending by itself.
+
+    Side effects:
+        A worker that has not ended after the wait is killed outright.
+    """
+    if kill:
         # The worker runs in its own session, so this also ends its child processes.
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -486,7 +511,6 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
-    return reason
 
 
 def _fill_from_transcript(run: WorkerRun, transcript: Path) -> None:

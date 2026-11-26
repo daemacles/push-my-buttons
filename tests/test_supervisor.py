@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -618,3 +620,55 @@ def test_an_attempt_waits_for_a_busy_model_server(project, monkeypatch):
         server.shutdown()
     assert outcomes[0]["state"] == "passed"
     assert outcomes[0]["attempts"][0]["waited_s"] >= 1.0
+
+
+def _signal_once_a_worker_runs(project: supervisor.Project, signum: int) -> threading.Thread:
+    """Starts a thread that sends this process a signal when the first attempt's transcript has a line."""
+    transcript = project.lw / "runs" / "fix-sub" / "fix-sub-a1.jsonl"
+
+    def wait_and_signal() -> None:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not (transcript.exists() and transcript.stat().st_size):
+            time.sleep(0.05)
+        os.kill(os.getpid(), signum)
+
+    thread = threading.Thread(target=wait_and_signal)
+    thread.start()
+    return thread
+
+
+def test_interrupted_run_leaves_an_outcome_and_can_be_taken_over(project):
+    # Stopping a run by hand used to leave no outcome, so the work finished afterwards could not be reviewed.
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    project.bounds = {"timeout_s": 60, "idle_s": 50}
+    thread = _signal_once_a_worker_runs(project, signal.SIGINT)
+    with pytest.raises(KeyboardInterrupt):
+        _run(project, ["silent", "jim"])
+    thread.join()
+    outcome = json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())
+    last = outcome["attempts"][-1]
+    assert (outcome["state"], outcome["waiting_on"], last["check_failed"]) == ("interrupted", "orchestrator", "interrupted")
+    assert last["num_turns"] == 1 and last["wall_s"] < 30 and Path(last["patch"]).exists()
+    # The working copy and its branch are gone, and the attempt does not count against the route.
+    assert _git(project.root, "worktree", "list").count("\n") == 1
+    assert "lw/fix-sub-a1" not in _git(project.root, "branch", "--list")
+    store = project.lw / "records" / "attempts.jsonl"
+    assert len(records.load(store)) == 1 and records.first_pass_yield(store, "silent", "bugfix", 10) == (1.0, 0)
+    review = supervisor.review_task(project, "fix-sub", "accept", "finished by hand", takeover="HEAD")
+    assert review["route"] == "orchestrator"
+    # A later run continues the attempt numbers.
+    again = _run(project, ["good", "jim"])
+    assert again["state"] == "passed" and [a["n"] for a in again["attempts"]] == [1, 2]
+
+
+def test_sigterm_ends_the_command_with_an_outcome(project, capsys):
+    project_file = project.lw / "project.toml"
+    project_file.write_text('routes = ["silent", "jim"]\nattempts_per_route = 1\n[bounds]\nidle_s = 50\n[fake_routes]\n'
+                            + f"silent = {json.dumps([*FAKE, 'silent'])}\n")
+    before = signal.getsignal(signal.SIGTERM)
+    thread = _signal_once_a_worker_runs(project, signal.SIGTERM)
+    assert supervisor.main(["--project", str(project.root), "run", "fix-sub"]) == 130
+    thread.join()
+    assert signal.getsignal(signal.SIGTERM) is before
+    assert json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())["state"] == "interrupted"
+    assert "interrupted" in capsys.readouterr().err
