@@ -84,7 +84,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 
 **First project**
 - The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
-- Milestones 1 and 2 are on its `main`. Milestone 3, the interactive terminal mode, is on its `integration` branch; Jim validated it by playing `examples/simple_room.lua` on 2026-11-25. Milestones 4 to 6 are not started.
+- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestones 4 to 6 are not started.
 - 18 tasks so far. 15 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
 - Every task names one file that workers must not read. By Jim's choice it is enforced by task text alone, and the project's `hidden` list is empty. The tool inputs of every transcript are searched for the file's name after each milestone; none has named it.
 
