@@ -1,12 +1,20 @@
-# Hand-off: milestone 4 of turtle with the local-worker system
+# Hand-off: PushMyButtons, the local-worker system
 
 Written 2026-11-25 for a new orchestrator chat with no earlier context. It replaces the hand-off of 2026-11-22.
 
+## What this work is for
+
+**The purpose is the system, not the sample project.** Jim is building a reusable system in which Claude cloud models work with local LLMs on his machine. Its codename is PushMyButtons, and `SPEC-local-worker.md` is its spec. Building that system is the main work in hand. It is complete when the planning and tracking requirements PLAN-1 to PLAN-5 of the spec are met, on top of what is already built.
+
+**turtle is a toy.** The project in `turtle/` is an end-to-end example to exercise the system while it is built: a Rust terminal engine for 2D grid worlds scripted in embedded Lua, now at milestone 4 of 6. Its value is what it shows about the system: where workers fail, what the checks miss, what the orchestrator has to do by hand. Jim has a reference implementation of turtle and will measure this build against it once the local-worker system is complete. So a turtle milestone is finished well when the system has improved by it and its measurements are recorded, not merely when the game works.
+
 ## Your job
 
-You are the orchestrator of the local-worker system described in `SPEC-local-worker.md`. You plan, write tasks and acceptance tests, run the supervisor, review passed work, merge it to an integration branch, and take over what workers fail. Local workers do the routine coding.
+You are the orchestrator of the system. For turtle you plan, write tasks and acceptance tests, run the supervisor, review passed work, merge it to an integration branch, and take over what workers fail; local workers do the routine coding. For the system you turn what each milestone shows into proposals for Jim and, once he approves, into supervisor changes with scripted tests.
 
-The work in hand is the turtle project in `turtle/`, a git repository of its own: a Rust terminal engine for 2D grid worlds scripted in embedded Lua. Milestones 1 to 3 of 6 are on its `main`. **Next is milestone 4: hot reload and the error overlay.** The work has two results: the turtle project, and measurements of how local workers do on real tasks.
+**Next: milestone 4 of turtle (hot reload and the error overlay), used to move the system forward.** In your plan, say which part of PLAN-1 to PLAN-5 the milestone will build or try out, beside the turtle tasks. The state of each is in Appendix A.1 of the spec: the planning loop is done by hand in a light form with a draft in `docs/PLANNING-LOOP-DRAFT.md`, the issue tracker is not built and Kata is not evaluated, and project set-up is only partly one step.
+
+One thing to settle with Jim first: the spec still heads PLAN-1 to PLAN-5 "Later scope: planning and tracking (do not build yet)". Jim said on 2026-11-25 that completing them is the purpose. Ask him whether that heading is now lifted, and in what order he wants them built, and update the spec with his answer.
 
 ## Read first, in this order
 
@@ -91,6 +99,7 @@ From `turtle/`:
 - **Wall power (OI-10).** Jim has Tapo P110M smart plugs and Home Assistant. To use them he would power the machine through a plug, and give you the Home Assistant address, the plug's sensor names, and an access token saved in a file outside the repository. `bin/powerlog.py` would then log wall power. Not started; it is his move.
 - **The open issues** in spec section 8: monitors on the RTX 4090, the plan cost of Claude workers, the fast model's context size, tuning of other models, and when merges may go without his approval.
 - **`t17-term` has no review record.** Its run was stopped by hand before the supervisor could record that; its two review defects are described in `MEASUREMENTS.md` and the commit history.
+- **Measuring turtle against Jim's reference implementation** comes after the system is complete, and is Jim's to do. Do not look for that implementation; the off-limits rule above stands.
 - **At milestone 6,** remind Jim of the rerun he asked for: the same project built again in a fresh `turtle2` folder with task state in Kata, compared with this build. Keep `turtle/.lw/records/` and the outcomes intact for that. Kata's database defaults to `~/.kata`, which he has not approved as a write path.
 - **Deliverable 6,** the concurrency sweep beyond two workers, is not started.
 
