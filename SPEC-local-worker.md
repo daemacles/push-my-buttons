@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 20)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 21)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -55,8 +55,8 @@ The state on 2026-11-25. A figure is measured on this machine unless it is marke
 
 **Directories**
 - Your working directory: `$HOME/programming/push-my-buttons`.
-- `/mnt/win_f/llms`: a 2 TB Samsung 990 Pro NVMe, home of models, runtimes and tools. 84 GB free on 2026-11-25, after the model downloads of 2026-11-24 and 2026-11-25. A further download needs models moved to cold storage first (STO-2).
-- `/mnt/coldstorage/llms`: a WD Gold hard disk, 4.0 TB free on 2026-11-25. For models moved off the NVMe.
+- `/mnt/win_f/llms`: a 2 TB Samsung 990 Pro NVMe, home of models, runtimes and tools. Its free space changes with every download and is managed under STO-2.
+- `/mnt/coldstorage/llms`: a WD Gold hard disk. For models moved off the NVMe.
 
 **Software**
 - Claude Code 2.1.330. Jim's plan is Claude Max, which includes the Fable model (stated by Jim on 2026-11-22).
@@ -84,7 +84,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 
 **First project**
 - The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
-- Milestones 1 and 2 are on its `main`. Milestone 3, the interactive terminal mode, is built on its `integration` branch; its exit test is Jim playing `examples/simple_room.lua`. Milestones 4 to 6 are not started.
+- Milestones 1 and 2 are on its `main`. Milestone 3, the interactive terminal mode, is on its `integration` branch; Jim validated it by playing `examples/simple_room.lua` on 2026-11-25. Milestones 4 to 6 are not started.
 - 18 tasks so far. 15 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
 - Every task names one file that workers must not read. By Jim's choice it is enforced by task text alone, and the project's `hidden` list is empty. The tool inputs of every transcript are searched for the file's name after each milestone; none has named it.
 
@@ -149,7 +149,7 @@ These state outcomes. The mechanisms are yours to choose (section 4).
 - MOD-1. A coding model SHOULD run at 8-bit quantization where it fits, unless a measured comparison on Jim's tasks shows a lower-precision build is as reliable. Jim's concern is that lower precision produces more small syntax errors over long coding runs. He accepted the 4-bit fast model as the first route on 2026-11-22, with the 8-bit large model behind it.
 - MOD-2. Any choice of model, quantization, runtime or GPU layout MUST be judged by measurement on this machine (decode speed, prefill speed, first-pass yield), and the measurement recorded with its date, layout and command.
 - STO-1. Model and runtime downloads MUST go under `/mnt/win_f/llms`, in a directory structure of your choosing, with symlinks from there to wherever a tool expects them. Developer tools installed without `sudo` go under `/mnt/win_f/llms/tools/<name>`, and a project's gate script refers to them by absolute path.
-- STO-2. When the NVMe runs short, models MAY be moved to `/mnt/coldstorage/llms`. Check free space before a download.
+- STO-2. Free space on the NVMe MUST be checked before every download and managed: when a download would not fit with room to spare, models that no running route uses MUST first be moved to `/mnt/coldstorage/llms`, and the move reported to Jim. Free space is read from the machine when needed and is not recorded in this spec.
 - STO-3. The Hugging Face token and any other credential MUST NOT be written into a repository, a results file or a command recorded in one.
 
 ### Software and licences
@@ -157,7 +157,7 @@ These state outcomes. The mechanisms are yours to choose (section 4).
 - LIC-2. No project is commercial at present. If that changes, the licence of Qwen3.8-Flash-Next (Qwen Community License) MUST be re-read before further use.
 
 ### Documentation and escalation
-- DOC-0. This spec states requirements, the facts they rest on, and the system as built. A dated measurement, a milestone report or a history of changes MUST go to `MEASUREMENTS.md` or to the project's own records, and the spec states only the finding. Section 8 lists only issues that are open; when one is settled, its answer is written into the section it concerns and the issue is removed.
+- DOC-0. This spec states requirements, the facts they rest on, and the system as built. A dated measurement, a milestone report or a history of changes MUST go to `MEASUREMENTS.md` or to the project's own records, and the spec states only the finding. State that changes from day to day, such as free disk space, is not recorded here; the spec states the rule for checking it. Section 8 lists only issues that are open; when one is settled, its answer is written into the section it concerns and the issue is removed.
 - DOC-1. The spec MUST contain an architecture overview that a reader can follow without reading code: the parts, what each is responsible for, the data and control flow between them as diagram(s), and which parts are built, drafted or missing. Each part MUST name the file or directory to open for more detail. The overview is Appendix A.
 - DOC-2. A change to the system's parts, flows or status MUST update the overview and its "last updated" line in the same piece of work. A milestone MUST NOT be reported as passed while the overview is out of date.
 - DOC-3. Anything escalated to Jim MUST state, in this order: the decision or action needed from him; the part of the architecture overview where the problem sits, by its name there; what was tried and ruled out; and the files to open first, most useful first. It MUST be readable without the chat that produced it.
@@ -249,7 +249,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 - OI-7. **Context size of the fast model.** It is slow in long conversations at 131,072 tokens and was not at 65,536. Jim set 98,304 on 2026-11-25 and will adjust it from run to run. Open: the largest size at which long turns stay fast, and whether the route's time limit should follow the size.
 - OI-8. **Other models and their tuning.** Jim put off tuning Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp on 2026-11-25. The permutations still to test are in `PERMUTATIONS.md`. Open: whether any of them should replace or join a route.
 - OI-9. **When merges to `main` may go without Jim's approval.** SAFE-7 holds until the escaped-defect rate is measured and Jim relaxes it. The measurement so far is in section 2. Open: Jim's decision, and the rate he would accept.
-- OI-10. **Power of the rest of the machine.** Cost figures take 60 W for board, drives and fans and a power-supply efficiency of 0.90, both estimates in `bin/power_cost.py`. A wall meter would replace them. Open: whether Jim has one.
+- OI-10. **Power of the rest of the machine.** Cost figures take 60 W for board, drives and fans and a power-supply efficiency of 0.90, both estimates in `bin/power_cost.py`. Measured wall power would replace them. Jim has Tapo P110M smart plugs and Home Assistant on his network (stated 2026-11-25). Open: Jim powers the machine through a plug and gives the orchestrator read access to its readings; `bin/powerlog.py` then logs wall power.
 
 ## Appendix A. Architecture
 
@@ -481,7 +481,8 @@ Measured on the first project.
 | Outcome for an interrupted run (A.4) | Orchestrator's proposal after milestone 3; approved by Jim on 2026-11-25 | USER |
 | OI-7, the fast model's context of 98,304 tokens | Jim, 2026-11-25: 96k now, adjusted on each run | USER |
 | DOC-0, section 8 limited to open issues, `MEASUREMENTS.md` | Jim, 2026-11-25: resolved issues are folded into the spec, and content that does not belong in a spec is moved out | USER; the wording of DOC-0 and the choice of what moved are the orchestrator's |
-| OI-9, OI-10 | Raised by the orchestrator in draft 20 from SAFE-7 and from the estimates in `bin/power_cost.py` | TACIT; flagged to Jim |
+| OI-9, OI-10 | Raised by the orchestrator in draft 20 from SAFE-7 and from the estimates in `bin/power_cost.py`. Jim, 2026-11-25: a smart plug and Home Assistant are available for OI-10 | TACIT, flagged to Jim; the plug is USER |
+| STO-2 as a rule to check and manage free space, with no figure in the spec | Jim, 2026-11-25 | USER; the wording is the orchestrator's |
 
 Early assistant turns were read from a summary, not the original text. Jim's messages were read in full.
 
@@ -508,3 +509,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 18 | 2026-11-25 | Appendix A records that several supervisor runs may work in one project at once, with locks per task, per model server, for the baseline and for git bookkeeping. Jim asked for parallel workers from milestone 3 onward. |
 | 19 | 2026-11-25 | Section 2 records turtle's milestone 3 with two workers at once and the fast model's speed at the larger context. Appendix A records piece-by-piece worker output, time stamps on transcript lines and the viewer's figures. |
 | 20 | 2026-11-25 | Restructured at Jim's request. Section 2 states the present facts and the findings; the dated measurement blocks moved unchanged to `MEASUREMENTS.md`. Section 8 lists only open issues: OI-1 to OI-4 folded into section 2, OI-7 to OI-10 added. Section 4 states the choices made. Section 7 gives each deliverable's state. A.1 rewritten against the present state. DOC-0 and CHK-10 added with their verification. The supervisor writes an outcome when a run is interrupted. The fast model serves a 98,304-token context. |
+| 21 | 2026-11-25 | Free-space figures removed; STO-2 and DOC-0 state the rule in their place. Milestone 3 of the first project validated by Jim. OI-10 records the smart plug and Home Assistant. |
