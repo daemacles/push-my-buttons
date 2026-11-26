@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 21)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 22)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -83,7 +83,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 - The monitors use memory of the RTX 4090 (OI-5).
 
 **First project**
-- The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
+- The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is a toy: an end-to-end example to exercise this system while it is built. The system is the purpose. Jim has a reference implementation of the same project and will measure this build against it once the system is complete. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
 - Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestones 4 to 6 are not started.
 - 18 tasks so far. 15 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
 - Every task names one file that workers must not read. By Jim's choice it is enforced by task text alone, and the project's `hidden` list is empty. The tool inputs of every transcript are searched for the file's name after each milestone; none has named it.
@@ -170,8 +170,8 @@ These state outcomes. The mechanisms are yours to choose (section 4).
 
   You MUST NOT make such a change yourself. When there is nothing to list, the report MUST say so. The same applies to what workers ran into, as far as their transcripts and failed checks show it.
 
-### Later scope: planning and tracking (do not build yet)
-Keep these in mind so the supervisor does not rule them out. Until they are built the orchestrator does this work by hand (A.1).
+### Next phase: planning and tracking (do not build yet)
+PLAN-1 to PLAN-5 are the next phase of the system and complete it. They are built after milestones 4 to 6 of the first project, not during them: a plan for one of those milestones MUST NOT include work on a PLAN requirement. Until then, keep them in mind so the supervisor does not rule them out, and the orchestrator does this work by hand (A.1).
 - PLAN-1. Each project keeps in git: a spec with stable requirement IDs, an ordered list of milestones with exit criteria, and a record of design decisions.
 - PLAN-2. Only the current milestone is decomposed into tasks, with dependencies between them, and every requirement in it traces to a task and a test.
 - PLAN-3. Something unanticipated found in testing becomes a new task if it is a defect, or a proposed spec amendment if the spec has a gap or conflict. Amendments that change scope wait for Jim.
@@ -238,7 +238,7 @@ One at a time (HOW-1). Files go in `$HOME/programming/push-my-buttons`. A measur
 
 **Deliverable 6.** Find how many workers at once give the most finished work per hour. Parallel runs were built into the supervisor at Jim's request on 2026-11-25, ahead of this measurement, and two workers, one on each model, ran milestone 3 of the first project. Still to do: raise the number of workers on the fast model step by step. At each step report tasks passed per hour, first-pass yield, decode and prefill speed per request, time to first token, peak RAM and VRAM, swap use, and attempts lost to a time limit or an out-of-memory failure. Stop raising the number when throughput falls or a server fails. Repeat the sweep with small tasks and with tasks of the size of the first project's largest module, because the best number may depend on task size. The supervisor lets one worker at a time use a model server; more than one per server is built only if the figures support it.
 
-The work in hand beside these is the first project, milestone by milestone (section 2).
+The order of work from here: milestones 4 to 6 of the first project (section 2), then PLAN-1 to PLAN-5, then Jim's comparison of the first project with his reference implementation.
 
 ## 8. Open issues
 
@@ -483,6 +483,7 @@ Measured on the first project.
 | DOC-0, section 8 limited to open issues, `MEASUREMENTS.md` | Jim, 2026-11-25: resolved issues are folded into the spec, and content that does not belong in a spec is moved out | USER; the wording of DOC-0 and the choice of what moved are the orchestrator's |
 | OI-9, OI-10 | Raised by the orchestrator in draft 20 from SAFE-7 and from the estimates in `bin/power_cost.py`. Jim, 2026-11-25: a smart plug and Home Assistant are available for OI-10 | TACIT, flagged to Jim; the plug is USER |
 | STO-2 as a rule to check and manage free space, with no figure in the spec | Jim, 2026-11-25 | USER; the wording is the orchestrator's |
+| Order of work: the first project's milestones, then PLAN-1 to PLAN-5; the first project as a toy example with a reference implementation to compare against | Jim, 2026-11-25 | USER |
 
 Early assistant turns were read from a summary, not the original text. Jim's messages were read in full.
 
@@ -510,3 +511,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 19 | 2026-11-25 | Section 2 records turtle's milestone 3 with two workers at once and the fast model's speed at the larger context. Appendix A records piece-by-piece worker output, time stamps on transcript lines and the viewer's figures. |
 | 20 | 2026-11-25 | Restructured at Jim's request. Section 2 states the present facts and the findings; the dated measurement blocks moved unchanged to `MEASUREMENTS.md`. Section 8 lists only open issues: OI-1 to OI-4 folded into section 2, OI-7 to OI-10 added. Section 4 states the choices made. Section 7 gives each deliverable's state. A.1 rewritten against the present state. DOC-0 and CHK-10 added with their verification. The supervisor writes an outcome when a run is interrupted. The fast model serves a 98,304-token context. |
 | 21 | 2026-11-25 | Free-space figures removed; STO-2 and DOC-0 state the rule in their place. Milestone 3 of the first project validated by Jim. OI-10 records the smart plug and Home Assistant. |
+| 22 | 2026-11-25 | The planning requirements are stated as the next phase, built after the first project's milestones 4 to 6 and not during them. The first project is described as a toy example of the system. |

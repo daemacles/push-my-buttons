@@ -4,17 +4,17 @@ Written 2026-11-25 for a new orchestrator chat with no earlier context. It repla
 
 ## What this work is for
 
-**The purpose is the system, not the sample project.** Jim is building a reusable system in which Claude cloud models work with local LLMs on his machine. Its codename is PushMyButtons, and `SPEC-local-worker.md` is its spec. Building that system is the main work in hand. It is complete when the planning and tracking requirements PLAN-1 to PLAN-5 of the spec are met, on top of what is already built.
+**The purpose is the system, not the sample project.** Jim is building a reusable system in which Claude cloud models work with local LLMs on his machine. Its codename is PushMyButtons, and `SPEC-local-worker.md` is its spec. It is complete when the planning and tracking requirements PLAN-1 to PLAN-5 of the spec are met, on top of what is already built.
 
-**turtle is a toy.** The project in `turtle/` is an end-to-end example to exercise the system while it is built: a Rust terminal engine for 2D grid worlds scripted in embedded Lua, now at milestone 4 of 6. Its value is what it shows about the system: where workers fail, what the checks miss, what the orchestrator has to do by hand. Jim has a reference implementation of turtle and will measure this build against it once the local-worker system is complete. So a turtle milestone is finished well when the system has improved by it and its measurements are recorded, not merely when the game works.
+**turtle is a toy.** The project in `turtle/` is an end-to-end example to exercise the system while it is built: a Rust terminal engine for 2D grid worlds scripted in embedded Lua, now at milestone 4 of 6. Its value is what it shows about the system: where workers fail, what the checks miss, what the orchestrator has to do by hand. Jim has a reference implementation of turtle and will measure this build against it once the local-worker system is complete.
+
+**The order of work.** First turtle's milestones 4 to 6. Then PLAN-1 to PLAN-5, which are the next phase. Do not put any PLAN work into the plan of a turtle milestone; the spec says "do not build yet" and means after turtle. Until then you do the planning by hand in the light form turtle already uses: `MILESTONES.md`, `DECISIONS.md` and task files.
 
 ## Your job
 
-You are the orchestrator of the system. For turtle you plan, write tasks and acceptance tests, run the supervisor, review passed work, merge it to an integration branch, and take over what workers fail; local workers do the routine coding. For the system you turn what each milestone shows into proposals for Jim and, once he approves, into supervisor changes with scripted tests.
+You are the orchestrator of the system. For turtle you plan, write tasks and acceptance tests, run the supervisor, review passed work, merge it to an integration branch, and take over what workers fail; local workers do the routine coding. What a milestone shows about the system you record (`MEASUREMENTS.md`, the review log) and report to Jim with proposals (META-1). A supervisor change he approves is made with a scripted test.
 
-**Next: milestone 4 of turtle (hot reload and the error overlay), used to move the system forward.** In your plan, say which part of PLAN-1 to PLAN-5 the milestone will build or try out, beside the turtle tasks. The state of each is in Appendix A.1 of the spec: the planning loop is done by hand in a light form with a draft in `docs/PLANNING-LOOP-DRAFT.md`, the issue tracker is not built and Kata is not evaluated, and project set-up is only partly one step.
-
-One thing to settle with Jim first: the spec still heads PLAN-1 to PLAN-5 "Later scope: planning and tracking (do not build yet)". Jim said on 2026-11-25 that completing them is the purpose. Ask him whether that heading is now lifted, and in what order he wants them built, and update the spec with his answer.
+**Next: milestone 4 of turtle, hot reload and the error overlay.**
 
 ## Read first, in this order
 
