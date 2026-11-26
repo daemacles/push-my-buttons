@@ -1,0 +1,158 @@
+# Measurement log of the local-worker system
+
+Every measurement behind `SPEC-local-worker.md`, oldest first, each with its
+date, layout and conditions (MOD-2). The spec's section 2 states only the
+findings; this file is the record they rest on. Add a dated block at the end
+for each new measurement and leave the earlier blocks as they were written:
+a block describes the system as it was on its date.
+
+Other records:
+- `RESULTS-2026-11-22.md`: the first night's measurements for deliverables 1 to 3 and the supervisor's verification.
+- `RECOMMENDATION-OI-1.md`: the evidence for the serving layout.
+- `PERMUTATIONS.md`: one row per model and layout permutation, tested or still to test.
+- `results/`: raw figures per probe and per attempt.
+- A project's `.lw/records/`: one line per attempt and per review.
+
+In the blocks below, "this section" and "section 2" mean this file, "OI-n" is an open issue of the spec as it stood on the block's date, and layout B's fast and large models are those of the spec's section 2.
+
+## Layout A trial (2026-11-22)
+- Strata serving `qwen3.8-flash-next-unsloth-q8_0` (Qwen3.8-Flash-Next, Unsloth 8-bit build, file about 188 GB) across all three GPUs plus RAM, with a 131,072-token context.
+- Endpoint: `http://localhost:8080`, Anthropic Messages API at `/v1/messages`. `GET /v1/models` returns the model id above with `"status": {"value": "loaded"}`.
+- VRAM in use with the model loaded: 23,082 MiB (4090), 19,538 MiB and 19,422 MiB (Ada cards).
+- From the dashboard: decode 37.4 tokens/s; prefill between 34 and 301 tokens/s (prompt sizes not recorded); time to first token 8.25 (unit not recorded, probably seconds).
+- With the model loaded, `free -g` showed used 154, free 3, buff/cache 123, available 122, and each NUMA node showed about 2 GB free. Whether a large build can run beside the model without slowing it is untested.
+- Strata appears to ignore the `model` field of a request: one run sent a placeholder name and the loaded model answered. This is inferred from one log.
+
+## Worker smoke test, passed 6 of 6 (2026-11-22)
+Task: fix a one-line bug in `/tmp/lw-smoke/calc.py` so `python3 -m pytest -q` passes. Each run took 29 to 37 s and 7 to 9 turns, with no error and no permission denial. Claude Code prints `[claude-code:unrecognized_model]` on each run; it did not affect the result. This command is evidence that the route works. It is not a template: its tool list and turn limit fit only this toy task.
+
+```bash
+M=qwen3.8-flash-next-unsloth-q8_0
+( export ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_API_KEY=local ANTHROPIC_AUTH_TOKEN=local
+  export ANTHROPIC_DEFAULT_HAIKU_MODEL=$M CLAUDE_CODE_MAX_CONTEXT_TOKENS=120000
+  export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 CLAUDE_CODE_ATTRIBUTION_HEADER=0
+  claude --bare -p "<task text>" \
+    --model $M --permission-mode acceptEdits --allowedTools "Bash(python3 -m pytest:*)" Read Edit \
+    --max-turns 15 --output-format stream-json --verbose > run.jsonl )
+```
+
+The last line of `run.jsonl` is a JSON result object with `is_error`, `num_turns`, `permission_denials`, `usage` and `result`. Its `total_cost_usd` is a notional figure, not a charge.
+
+## First project, milestone 1 (2026-11-22 and 2026-11-23)
+The first project is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Milestone 1 is eight Rust modules with no Lua and no terminal code. Each was one supervisor task of kind `rust-pure-module`, with acceptance tests written by the orchestrator. The work is on turtle's `integration` branch; `main` holds only the scaffold commit. Sources: `turtle/.lw/records/attempts.jsonl`, `turtle/REVIEWS.md`.
+- Outcome: 8 of 8 tasks passed without a Claude worker and without the orchestrator taking a task over. 7 passed on the fast model and 1 on the large model. 11 attempts in all, 3 of them failed.
+- First-pass yield of the fast model: 6 of 8.
+- The three failures: `regression` (the worker's own unit tests failed), `bound:timeout` (ran 1800 s and left a 662-line patch), and `acceptance` (one clippy lint). The last two were the same task, which the large model then passed in 953 s. This is the first escalation between routes caused by a real model.
+- Wall time per passing attempt on the fast model: 108 to 518 s. The five independent tasks of the first wave took about 24 minutes one after another.
+- One fast-model worker was stopped for no progress while it was still verifying finished work, and its work passed. The cause was a supervisor fault: the progress check compared line counts, so an edit that replaced one line with another did not count as a change. Fixed on 2026-11-23, along with the turn count of a stopped worker, which was recorded as zero. An earlier version of this section said two workers sat idle; the transcripts show that neither did.
+- Review against the goal (CHK-7): 2 of the 8 passed tasks had defects no check caught. One printed implementer notes in `--help`. One panicked on an id of zero and compared stores by arrival order. A third finding, integer overflow at the limits of the coordinate type, was a gap in the orchestrator's task text. The orchestrator fixed all three and added tests.
+- Off-limits file: every task named one file the workers must not read. A search of every transcript found no tool call that opened it or looked for it.
+- On `integration`: `cargo build`, `cargo clippy` and `cargo doc` print no warning, and 116 tests pass.
+- Rust settings used: `fail_line = '^test .* \.\.\. FAILED$'`, `max_changed_lines = 800`, regression command `cargo test --locked`, and `CARGO_HOME=/tmp/lw-cargo-home` in the environment of every `lw run`. A cold build and lint run took 13 s, so no shared build directory was needed. Since 2026-11-23 the project lists `~/.cargo` as a tool directory instead; a fetch and the full gate were measured to work inside the sandbox that way.
+- `lua-language-server` 3.19.2 is installed in `/mnt/win_f/llms/tools/lua-language-server`. Since milestone 2 it runs inside the sandbox as part of the project gate.
+
+## First project, milestone 2 (2026-11-23)
+Milestone 2 is five tasks that embed Lua: a script loader, the bridge between Lua and the engine, a headless session, the smoke mode with the program entry point, and a sample world written in Lua. It is on turtle's `integration` branch and waits for Jim's approval to merge. Sources as for milestone 1.
+- Outcome: 5 of 5 tasks done in 18 attempts. 3 passed on the fast model at the first attempt of their final run. 1 was taken from a Sonnet worker. 1 was handed to the orchestrator, who merged the large model's last attempt after correcting a fault in its own test file.
+- Attempts by route: fast model 3 passed of 7, large model 0 passed of 8, Sonnet 2 passed of 3. Worker wall time: fast 110 min, large 143 min, Sonnet 3.9 min.
+- 6 of the 15 local attempts measured an orchestrator setting, not the models. A stall limit of 15 turns, carried over from milestone 1, stopped workers that were still reading the Lua crate's source. The limit is now 30 turns and the turn limit 80.
+- Large model: after the limits were loosened it failed 4 more times. Three attempts wrote nothing usable in up to 30 minutes, at 32 to 64 s a turn. The fourth passed the acceptance tests and failed the project gate on a lint in a test file the orchestrator wrote, which a worker may not edit.
+- Fast model on tasks that need API research: the passing attempts took 47 to 73 turns and 13 to 26 minutes, against 2 to 9 minutes for milestone 1's modules.
+- Sonnet: the first Claude worker use on a real project, 3 runs, 3.9 min, 1.38 million input tokens and 22,000 output tokens as the worker reported them. What that cost against the plan's usage limits is not measured (OI-6). One Sonnet attempt failed `protected_paths` because it ran `cargo fmt`, which reformatted the orchestrator's test file; the rules file now forbids running a formatter over the project.
+- Review against the goal (CHK-7): 4 of the 5 tasks had defects no check caught, 12 defects in all; the Sonnet task had none. Examples: a report that printed a seed of zero when the script declared none, a helper that was written and never called, a wrong-typed field that silently took its default. The orchestrator fixed each and added one test. Over both milestones, 6 of 13 reviewed tasks had such defects.
+- Off-limits file: no tool call in any milestone 2 transcript names it.
+- The language server reports only undocumented global functions, and a world script declares its functions as locals. `turtle/scripts/check_lua_docs.py` covers the gap in the project gate.
+- On `integration`: the gate prints no warning and 185 tests pass. `turtle --steps 4 examples/simple_room.lua | cat` exits 0.
+- Supervisor faults found: (1) running a task again restarted its attempt numbers, so the earlier outcome and transcripts were overwritten; (2) `lw review` refused a task that was handed off or whose passing attempt belonged to an earlier run, so two verdicts were recorded by hand; (3) the stall limit counted turns without a file change, which cannot tell research from idling. All three were fixed later the same day.
+- Orchestrator fault: acceptance tests were compile-checked before use but not linted, and the project gate lints them. They are now linted first.
+
+## Sampling temperature of the local workers (2026-11-23)
+*Temperature* scales how random the choice of each next token is: 0 always takes the likeliest token, 1.0 samples from the model's own distribution.
+- Measured: a worker's request carries no `temperature`, `top_p` or `top_k`. A capture server recorded the request Claude Code sends with the supervisor's worker environment; it carries `max_tokens` 32000 and adaptive thinking.
+- So the server's default applies. Strata takes the first of: the request, the Chat settings shared with other apps, the config's `sampling` block, the model card (`serve/server.py`, `Service._run`).
+- Until 2026-11-23 08:57 PST neither server had shared Chat settings and neither config has a `sampling` block: the servers' output shows no settings loaded at their start on 2026-11-22 and none set before that time. Every worker turn of milestones 1 and 2 therefore ran with the model card's thinking set: temperature 1.0, top_p 0.95, top_k 20, and on the fast model also a presence penalty of 1.5. This is derived from the server code and its output; the per-request log does not record sampling.
+- At 08:57 Jim shared Chat settings on both servers: temperature 0.1, top_p 0.95, top_k 30 on port 8080 and 20 on port 8082. `GET /settings` confirms both. They are kept in a `.shared-settings.json` file beside each config and survive a restart.
+- Not changed by that: the fast model's presence penalty of 1.5 still applies, because the shared settings do not set it and only a temperature of 0 removes it. The model card's own coding set for that model is temperature 0.6 with no presence penalty.
+- Since draft 13 the supervisor stores the server's shared settings with every local attempt, and the first project requires temperature 0.1 on both local routes.
+- Not measured separately: whether the lower temperature changes first-pass yield; the reruns below changed it together with other things. Of the 13 failed attempts of milestone 2, 8 changed no file, 1 edited a protected test, 1 failed only a lint in the orchestrator's own test, and 3 ended with code that did not compile when the worker was stopped or ran out of turns. Only those 3 are of a kind that sampling could plausibly affect.
+
+## Reruns of two milestone 2 tasks on the local models alone (2026-11-23)
+The bridge and session tasks of the first project were run again from the commits their first runs started from, with only one local route in the route list. A *pass* here means the task passed all gates on a route; attempts are given where a task needed more than one.
+
+| Pass | Conditions | Fast model | Large model |
+| --- | --- | --- | --- |
+| Milestone 2 | temperature 1.0, old stall rule, no reference | session failed, 2 attempts; bridge not tried | bridge failed, 4 attempts; session failed, 2 attempts |
+| 1 | temperature 0.1, stall rule that counts reading, library reference | bridge and session passed on the first attempt | bridge and session passed on the first attempt |
+| 2 | as pass 1, without the reference | bridge and session failed, 2 attempts each | bridge passed on the first attempt, session on the second |
+| 3 | as pass 1, fast server's presence penalty 0 in place of 1.5, each task run twice | bridge: passed first attempt, then failed 2 attempts. Session: passed on the second attempt; its second run did not start | not run |
+
+- Every failed attempt of passes 2 and 3 but one ended at the 30-minute time limit; the other finished with a failing test.
+- Pass 3's second session run did not start: the fast route's first-pass yield for that kind of task had fallen below `min_yield`, so the supervisor skipped the route. A measurement run is subject to the routing rule like any other run.
+- The session test was also corrected between milestone 2 and pass 1; one milestone 2 failure was due only to a lint in that test.
+- No tool call in any transcript of the three passes names the off-limits file.
+- Reading: with the fast model, the reference separated two passes from two failures, at one run per task. Removing the presence penalty showed no improvement: 1 of 3 runs passed on the first attempt, against 2 of 2 with the penalty. Both are small samples, and neither is a settled rate. The large model passed with and without the reference.
+- The fast server was restarted on `serving/strata-qwen36-pp0.json` for pass 3 and afterwards on its usual config; `/props` reported presence penalty 0.0 during the pass and 1.5 after it.
+
+## Two more models on layout A, served by llama.cpp (2026-11-24)
+Jim asked for GLM 5.3 Flash and DeepSeek V4.1 Flash as further routes, tried on the same two tasks under pass 1's conditions. *Layout A* here means one model spread over all three cards and system RAM. Each task was run once with a single attempt, a 4-hour time limit and a 1-hour no-output limit, because these models are slow. Both layout B servers were stopped for the runs.
+
+| Model and files | Cards used, GB of 24 / 20 / 20 | Reading, tokens/s | Writing, tokens/s | Bridge | Session |
+| --- | --- | --- | --- | --- | --- |
+| GLM 5.3 Flash, UD-Q6_K_XL, 292 GB | not recorded | 17 | 6.7 to 7.7 | passed, 46 min, 27 turns, $0.042 | passed, 48 min, 23 turns, $0.043 |
+| DeepSeek V4.1 Flash, UD-Q8_K_XL with its own MXFP8 engram table, 508 GB | 22 / 14 / 19 | 9 | 6 | passed, 2 h 39 min, 45 turns, $0.154 | stopped at the 4-hour limit; the committed work passed the gates; $0.239 |
+| DeepSeek V4.1 Flash, UD-IQ3_S weights with the Q5_K engram table, 397 GB | 22 / 19 / 19 | 21.5 | 7.0 | passed, 1 h 58 min, 47 turns, $0.117 | passed, 2 h 41 min, 30 turns, $0.154 |
+
+- Runtime: the llama.cpp build b12631 that Unsloth's tool installed in `~/.unsloth/llama.cpp`, used unchanged, with the CUDA 13 libraries of Strata's Python environment. The commands are the scripts `serving/llama-*.sh`. Sampling: temperature 0.1, top_p 0.95, top_k 20, reasoning high, context 131,072 tokens.
+- Cost is electricity at $0.12 per kWh, set by Jim. The cards' energy is measured with `nvidia-smi` every 2 seconds (`bin/powerlog.py`); they drew about 170 to 176 W together on average. The rest of the machine is an estimate from the processors' load with the constants in `bin/power_cost.py`, because processor power cannot be read without root. The estimate is about two thirds of each figure. Per-attempt figures are in `results/layout-a-attempts-2026-11-24.jsonl`. The layout B passes of 2026-11-23 were not logged for power, so no cost exists for them.
+- GLM settings: memory-mapped weights gave 4 tokens/s for both reading and writing; reading the weights into RAM (`--load-mode none`) and drafting two tokens with the model's own draft head gave the figures above. The card-side expert cache needs one card with about 16 GB to spare and could not be used. The seven probes are in `results/llama-probes.jsonl`.
+- DeepSeek settings: the guide's `--override-tensor "per_layer_token_embd.weight=CPU"` stops this build's automatic fit, and the load then fails for lack of card memory. Without it the fit places the model itself and reads the engram table's rows from the NVMe drive on demand. The server disables one fused DeepSeek operation when layers are split over cards.
+- The engram notes in Unsloth's repository say that builds from b12233 read MXFP8 tables wrongly without an error unless they contain a particular fix. Whether this build contains it was not established. The 8-bit variant answered test questions correctly and passed the bridge task, which does not settle it.
+- The 8-bit DeepSeek session attempt re-read its prompt from the start several times, by the server log. The worker's small side requests share the server's single prompt cache with the main conversation.
+- UD-Q4_K_XL weights with the Q5_K table were downloaded and not run: Jim made that run conditional on UD-IQ3_S failing.
+- No tool call in any of the six transcripts names the off-limits file. All six attempts had the library reference. No Claude route was used.
+- These are one run per task and model. They show that each variant can do these two tasks, not a pass rate.
+- Files: the DeepSeek UD-IQ3_S weights and the Q5_K table are on the NVMe drive under `/mnt/win_f/llms/models/unsloth`; GLM, DeepSeek UD-Q8_K_XL and the UD-Q4_K_XL weights are on cold storage under `/mnt/coldstorage/llms/models/unsloth`.
+
+## A layout B permutation on llama.cpp with Unsloth's dynamic v3.1 files (2026-11-25)
+Jim asked for one more arrangement of layout B: Qwen 3.8 Flash-Next on the RTX 4090 and Qwen 3.8 27B on the two Ada cards, both with a 131,072-token context, their draft heads on, and Unsloth's recommended thinking-mode sampling at the highest reasoning effort. Jim stopped the test before the last runs ended and asked for the original layout B back; tuning of these models is put off.
+
+| Model and files | Where | Reading, tokens/s | Writing, tokens/s | Bridge | Session |
+| --- | --- | --- | --- | --- | --- |
+| Qwen 3.8 Flash-Next, UD-Q5_K_XL with its Q8_0 engram table, shared draft head at Q4_K_M, 158 GB | RTX 4090 and RAM, port 8092 | 62 to 65 | 17 to 19 | passed, 61 min, 67 turns, $0.062 | passed, 58 min, 54 turns, $0.058 |
+| Qwen 3.8 27B, UD-Q8_K_XL, draft head at Q4_0, 31.5 GB | both Ada cards, 19.1 / 18.3 GB, port 8091 | about 320 | 16 to 19 in the probe, 11.4 over the task runs | stopped at 1 hour twice, no file changed, $0.066 and $0.065 | stopped at 1 hour twice; the second attempt's code failed to compile on one lint error; $0.063 and $0.059 |
+
+- Sampling for both: temperature 1.0, top_p 0.95, top_k 20, min_p 0, no presence penalty, `reasoning_effort` `xhigh`. This is not the temperature of 0.1 used in every other run since 2026-11-23, so these results differ from the others in more than the model files.
+- Runtime: Flash-Next ran on Unsloth's llama.cpp build b12631, because the upstream build cannot load its shared draft head. The 27B model ran on upstream llama.cpp b12733, built on 2026-11-25 with the CUDA 13.3 toolkit under `/mnt/win_f/llms/llama.cpp-builds/upstream`. The commands are `serving/llama-qwen38-next-4090.sh` and `serving/llama-qwen38-27b-ada.sh`.
+- Flash-Next loading variants, reading / writing in tokens per second: memory-mapped 32 to 38 / 17 to 20; weights read into RAM 62 to 65 / 17 to 19; RAM with the card-side expert cache 60 / 5; memory-mapped with that cache 27 / 2 to 3. The cache had about 4.5 GB of the card. The task runs used weights in RAM. The probes are in `results/llama-probes.jsonl`.
+- Limits: the 27B runs had a 1-hour time limit and two attempts, which the orchestrator had set before any task measurement. All four attempts were still reading and thinking when stopped; the server generated for 94% of the four hours. Flash-Next ran afterwards with a 4-hour limit and one attempt and needed about one hour per task. A second 27B bridge run with the 4-hour limit was stopped by Jim after 1 h 45 min, unfinished; it has no attempt record.
+- The 27B result therefore shows that this model at this reasoning effort does not finish these tasks in one hour. It does not show whether it can do them.
+- Cost: the processors' and the memory's power is now measured from the kernel's energy counters, which Jim made readable on 2026-11-25. Only board, drives and fans remain an estimate, 60 W in `bin/power_cost.py`. Figures before this date estimated everything but the cards and are not directly comparable. Per-attempt figures are in `results/layout-b2-attempts-2026-11-25.jsonl`.
+- No tool call in the six recorded transcripts names the off-limits file. All attempts had the library reference. No Claude route was used. The branches `lw/t10-bridge-a19` and `lw/t11-session-a18` are measurements and are not merged.
+- Afterwards the original layout B was started again on Strata, with one change Jim asked for: the fast model's context is 131,072 tokens in place of 65,536 (`serving/strata-qwen36-4090-128k.json`). It loads in 23.5 GB of the RTX 4090's 24.6 GB with the desktop running. No task has run on it yet.
+- Fast route context: until this date the supervisor told every local worker it had 120,000 tokens while the fast server held 65,536, and five fast attempts of 2026-11-23 reached 62,000 to 64,000 prompt tokens. A route can now state its server's context size.
+
+## First project, milestone 3, with two workers at once (2026-11-25)
+
+Five tasks in three waves, on layout B on Strata: the fast model at 131,072 tokens of context on the RTX 4090, the large model on both Adas. Within waves 1 and 2 one task ran on each model at the same time, each in its own `lw run`. All attempts had the library reference. Costs are estimates from the power log and count the whole machine's draw for each attempt, so two attempts that overlapped each carry the other's share too.
+
+| Task | Attempt | Route | Result | Minutes | Turns | Cost estimate |
+| --- | --- | --- | --- | --- | --- | --- |
+| t14-layout | 1 | fast | passed | 4.3 | 17 | $0.005 |
+| t15-app | 1 | large | passed | 14.9 | 45 | $0.017 |
+| t16-screen | 1 | fast | stopped at the 40 min limit | 40.0 | 9 | $0.057 |
+| t16-screen | 2 | fast | stopped at the 40 min limit | 40.0 | 11 | $0.058 |
+| t16-screen | 3 | large | passed | 22.8 | 30 | $0.032 |
+| t17-term | 1 | large | stopped at the 45 min limit | 45.0 | 25 | $0.064 |
+| t17-term | 2 | large | stopped at the 45 min limit; its work was merged | 45.0 | 32 | $0.062 |
+| t18-run | 1 | large | failed a regression test | 13.8 | 55 | $0.015 |
+| t18-run | 2 | large | passed | 18.0 | 60 | $0.020 |
+
+- Parallel runs: no fault of the supervisor showed. No attempt waited for a server in wave 1. In wave 2 the third attempt of t16-screen waited 600 s for the large model, which t17-term was using.
+- Fast model at 131,072 tokens: it wrote about 93 tok/s at the start of a conversation and 9 to 10 tok/s once the conversation was long. Both failed attempts of t16-screen ended inside one turn of 12,000 and 22,000 tokens at that speed. At 65,536 tokens the same model had written a 22,000-token turn at 31 tok/s. Where between the two sizes the speed falls is not measured.
+- Orchestrator faults: (1) one acceptance check of t17-term could not be met by a correct renderer, which cost both of its attempts; the check was corrected and the second attempt's work then passed every check unchanged. A third attempt, on the fast model, was stopped by hand and has no record. (2) The text of t18-run did not mention an older test of the binary that the task changes the ground for, which cost its first attempt.
+- Review (CHK-7): seven defects found in five tasks and fixed before merging; t17-term has no review record because its run was stopped by hand.
+- No tool call in any recorded transcript of these tasks names the off-limits file. No Claude route was used.
+
+## Fast model moved to a 98,304-token context (2026-11-25)
+
+Jim asked for the fast model at 96k after milestone 3, with the context to be adjusted from run to run. The server was restarted on `serving/strata-qwen36-4090-96k.json` at 18:50 PST. `GET /v1/models` reports a context of 98,304. The RTX 4090 shows 23,520 MiB in use with the desktop running, the same as at 131,072 tokens. No task and no speed probe has run at this size.
