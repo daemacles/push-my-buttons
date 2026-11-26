@@ -38,7 +38,7 @@ This file does not repeat the architecture; Jim wants it kept in Appendix A alon
 
 - **Model servers:** both running. Fast model on port 8082 with a 98,304-token context, large model on port 8080. Check with `curl -s localhost:PORT/v1/models`. Details and commands: spec section 2.
 - **The fast model has not run a task at this context size.** At 131,072 it was slow in long conversations; at 65,536 it was not. Jim will adjust the size from run to run (OI-7). When it changes, change `context_tokens` of the `fast` route in `turtle/.lw/project.toml` too, and watch the speed in the viewer.
-- **turtle:** `main` and `integration` are at the same commit. 246 tests and `sh scripts/gate.sh` pass. `cargo run --locked -- examples/simple_room.lua` plays the puzzle room; `--steps N` runs without a terminal.
+- **turtle:** milestone 3 is on `main`. `integration` is one commit ahead: Jim's ticks in `SPEC.md` section 6 for C, E and the puzzle-room line of B, which go to `main` with the next approved merge. 246 tests and `sh scripts/gate.sh` pass. `cargo run --locked -- examples/simple_room.lua` plays the puzzle room; `--steps N` runs without a terminal.
 - **Outer repository:** on branch `integration`, clean. Its `main` is far behind; Jim has not been asked to merge it.
 - **Supervisor:** 42 tests pass with `python3 -m pytest -q tests`. Its doc gate is `/mnt/win_f/llms/build-bench/target/release/ruff check .`.
 - **Power log:** `bin/powerlog.py` was started on 2026-11-25 and writes `runs/power/2026-11-25.csv`. It may no longer be running. Before a milestone's first run, start one for that day: `python3 bin/powerlog.py runs/power/<date>.csv`, in the background. Cost per attempt: `python3 bin/power_cost.py runs/power/<date>.csv turtle/.lw/records/attempts.jsonl <date>`.
@@ -87,7 +87,7 @@ From `turtle/`:
 
 ## Open with Jim
 
-- **Boxes in `turtle/SPEC.md` section 6.** Jim validated milestone 3 by playing the puzzle room; the boxes for C, E and the puzzle-room line of B are his to tick and were not ticked by the orchestrator.
+- **Boxes in `turtle/SPEC.md` section 6** are Jim's to tick after he has tested by hand; the orchestrator does not tick them.
 - **Wall power (OI-10).** Jim has Tapo P110M smart plugs and Home Assistant. To use them he would power the machine through a plug, and give you the Home Assistant address, the plug's sensor names, and an access token saved in a file outside the repository. `bin/powerlog.py` would then log wall power. Not started; it is his move.
 - **The open issues** in spec section 8: monitors on the RTX 4090, the plan cost of Claude workers, the fast model's context size, tuning of other models, and when merges may go without his approval.
 - **`t17-term` has no review record.** Its run was stopped by hand before the supervisor could record that; its two review defects are described in `MEASUREMENTS.md` and the commit history.
