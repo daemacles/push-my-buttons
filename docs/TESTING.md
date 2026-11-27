@@ -104,6 +104,20 @@ Two cases were added to `tests/screen_reload.rs` on `integration`: a failed relo
 
 The large model's rerun put the slug at the end of a file name that is not UTF-8. `tests/lastgood.rs` tries six paths, all ASCII. I did not consider that a file name on Linux is bytes. No case was added: the merged code does not have the defect, and Jim has not been asked whether such names are in scope.
 
+### 3.6 Milestone 5, t26-world-terrain: the first leak under the new process
+
+Task: the land and sea of `world.lua`, a map computed from the seed and a tile's coordinates. The fast model passed at its first attempt. The tests were written by the process of section 5: a reference of mine, ten tests, and a wrong-solution check of 74 variants, all caught. Three wrong behaviours still passed.
+
+| Defect | Why my tests passed it | What my reasoning missed |
+| --- | --- | --- |
+| The worker's hash only added the seed and the two coordinates, each times a constant. The heights then form a lattice, and the map is one small motif repeated: a 48 by 48 field agrees with itself, moved by 8 to 24 tiles, on 93% of its tiles. My reference reaches 66 to 72%. | The tests ask for islands of every kind of ground near the camp, a view that agrees with itself, and seeds that differ. A repeated motif has all three. No test compares the map with itself at another place. | I tested the properties the task names and not the reason for them, which is a map worth exploring. My 74 variants each broke one rule of the task in my own design. None replaced a part of the design with a weaker one that keeps every rule, and a hash is exactly such a part. The task text asked for a number that "looks random" and gave no test of it. |
+| Another seed gives the same map moved, and seeds 13 apart give nearly one map in place: seeds 1 and 14 differ on 822 of 5,600 outer tiles, where the task asks for a fifth. | The seed test compares seeds 1 to 5, in place. | I took five seeds as a sample of all seeds. With a weak hash the seeds that collide are a fixed distance apart, and that distance was outside my sample. The task states the rule for any two seeds; my test stated it for ten pairs. |
+| Stone was decided from the height value alone, so it lies in dotted lines of equal height, not in clumps, and does not depend on the seed. | The test counts stone tiles. | "In small clumps" is a statement about shape, and I wrote a test about quantity. |
+
+Two tests were added: the map laid over itself and over another seed's map at every shift up to 24 tiles, and the comparison in place over twenty seeds. Two adding-only hashes were added to the variants. The large model, reviewing the same code, compared every pair of sixteen seeds where my test took five, and so found the seeds that collide. I had found only that a second seed is the first one moved.
+
+Before the second task of the world ran, I built a reference for it on the merged map and not on my own. One of its tests failed there: it expected no crab in a world that is all sea, which holds on my map and not on the worker's, where the highest ground is still shoal. The task does not ask for it. That test would have failed a correct solution.
+
 ## 4. What the leaks have in common
 
 1. **The tests were proven against one implementation, mine.** Steps 4 and 5 show that a correct solution passes. Nothing showed that a wrong one fails. CHK-10 asked for the first after milestone 3 and I stopped there.
@@ -115,6 +129,11 @@ The large model's rerun put the slug at the end of a file name that is not UTF-8
 7. **Outside what a test sees.** Untrue comments, unneeded code, a larger public surface. These were 12 of milestone 4's 14 defects.
 
 The large model, reviewing the fast model's error box, found all six wrong behaviours by a method I had not used: it wrote its own reference and compared the two on 500,000 random calls.
+
+Milestone 5 added two more:
+
+8. **Variants that break a rule, and none that weaken the design.** The wrong-solution check of section 5 broke each stated rule once. A solution can keep every stated rule and still be poor in a part the task leaves to the worker, as a hash that does not mix. The check needs variants of that kind too: for each part the task leaves open, the cheapest thing a worker might write.
+9. **A sample taken for the whole.** Five seeds, one field, one seed for the counts. Where the task states a rule for any input, the test should take enough inputs that a regular fault cannot fall between them, or take them at random from a wide range.
 
 ## 5. What changes from milestone 5
 
@@ -128,5 +147,6 @@ These are within my own latitude, since the tests are mine. None is measured yet
 6. **A random comparison with my reference at review**, for pure functions. It cannot be an acceptance test, because it would hand the worker the solution.
 7. **The interface checked both ways.** A test that uses every derive the task gives, and at review a listing of the file's public items against the task's block.
 8. **The large model reviews what the fast model passes** (ROLE-5), before my own review.
+9. **Since t26: variants that weaken the design**, as item 8 of section 4 says, and **the reference for a later task is built on the merged code**, not on my own earlier reference, before the task runs.
 
 Comments stay with review. No test will find an untrue one.
