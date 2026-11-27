@@ -2,20 +2,19 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 02:30 PST
+Last updated: 2026-11-27 02:58 PST
 
 ## In progress
 
-- Milestone 5 of turtle, task t26-world-terrain (`world.lua`: land, sea, hero): merged to `integration` with my corrections and two new tests; review recorded with eight defects.
-- The large model's review of t26 (ROLE-5): its first run was stopped twice at 45 minutes with no report, because I ran it on the coding route. It is running again since 02:27 on the new route `local-review`, which allows two hours.
-- Task t27-world-play (`world.lua`: crates, gems, crabs): its tests are being checked against a reference built on the merged map; one test was wrong there and is corrected. It starts on the fast model when that check is done.
+- Milestone 5 of turtle, task t27-world-play (`world.lua`: crates, gems, crabs): running on the fast model since 02:42. Its tests were checked first on a reference built on the merged map: one wrong test corrected, one test added.
+- The large model's review of t26 (ROLE-5): running again since 02:27 on the route `local-review`, which allows two hours. Its first run was stopped twice at 45 minutes with no report.
 
 ## Queued, in this order
 
 - Score the large model's review of t26 against my eight defects.
 - t27: the large model's review of the fast model's pass, my own review, merge.
-- Add `tests/pty_worlds.py` and its Rust test to turtle: both worlds played in a pseudo-terminal. Written and passing on my reference worlds; it needs the finished `world.lua`.
-- Milestone 5 report: a dated block in `MEASUREMENTS.md`, the facts of spec section 2 and Appendix A.1, the search of the transcripts' tool inputs for the off-limits file, the report on working conditions, and the exact commands for Jim's exit test.
+- Add `tests/pty_worlds.py` and its Rust test to turtle: both worlds played in a pseudo-terminal. Written; it needs the finished `world.lua`.
+- Milestone 5 report: a dated block in `MEASUREMENTS.md`, the facts of spec section 2 and Appendix A.1, the search of the transcripts' tool inputs for the off-limits file, the report on working conditions, and the exact commands for Jim's exit test. It will name the input fault found and fixed on 2026-11-27: a key typed just after a resize stayed unread until the next key.
 
 ## Waiting or blocked
 
