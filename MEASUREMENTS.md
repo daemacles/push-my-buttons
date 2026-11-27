@@ -156,3 +156,132 @@ Five tasks in three waves, on layout B on Strata: the fast model at 131,072 toke
 ## Fast model moved to a 98,304-token context (2026-11-25)
 
 Jim asked for the fast model at 96k after milestone 3, with the context to be adjusted from run to run. The server was restarted on `serving/strata-qwen36-4090-96k.json` at 18:50 PST. `GET /v1/models` reports a context of 98,304. The RTX 4090 shows 23,520 MiB in use with the desktop running, the same as at 131,072 tokens. No task and no speed probe has run at this size.
+
+## First project, milestone 4, with the fast model at 98,304 tokens (2026-11-25 and 2026-11-26)
+
+Six tasks in four waves, on layout B on Strata: the fast model at 98,304 tokens of context on the RTX 4090, the large model on both Adas, both at temperature 0.1. Within waves 1 and 2 one task ran on each model at the same time. All attempts had the library reference. Jim then asked for three measurements on the same tasks: each local model reviewing the passed work from a fresh context, a rerun of t19 to t23 at temperature 1.0, and a test of the fast model at 0.6 with Strata's loop recovery on. A thinking loop is counted where one thinking block of 12,000 characters or more has over half of its sentences occurring three times or more. Costs are estimates from the power log and count the whole machine's draw for each attempt, so two attempts that overlapped each carry the other's share too.
+
+### The milestone's own attempts, at temperature 0.1
+
+| Task | Attempt | Route | Result | Minutes | Turns | Thinking loops | Cost estimate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| t19-watch | 1 | fast | passed | 80.7 | 66 | 2 | $0.108 |
+| t20-session | 1 | large | passed | 25.8 | 51 | 0 | $0.035 |
+| t21-overlay | 1 | fast | failed a regression test | 24.0 | 33 | 0 | $0.030 |
+| t21-overlay | 2 | large | passed | 16.1 | 33 | 0 | $0.018 |
+| t22-app | 1 | large | passed | 31.2 | 48 | 0 | $0.044 |
+| t23-screen | 1 | fast | failed a regression test | 63.6 | 62 | 2 | $0.081 |
+| t23-screen | 2 | large | passed | 40.3 | 45 | 0 | $0.055 |
+| t24-run | 1 | large | passed | 32.5 | 38 | 0 | $0.045 |
+
+- Result: the large model passed all five of its attempts; the fast model passed one of three. Both of the fast model's failures were on a unit test the worker had written itself, and in neither attempt did it run the whole test suite before it finished.
+- Review (CHK-7): 14 defects in the six tasks, all fixed on turtle's `integration` branch: ten untrue or empty comments, two wrong behaviours and two pieces of unneeded code. Six are in t19-watch, the only merged task the fast model wrote. The orchestrator's review found ten; the large model's review tasks found the other four afterwards.
+- Orchestrator faults: (1) the orchestrator's review missed those four defects. (2) The tests supplied with t21-overlay let a second implementation through with four wrong behaviours; four cases were added. (3) In the rerun, one fallback attempt was refused because the large server was still at temperature 0.1 when its 1.0 route was called.
+
+### Writing speed of the fast model at 98,304 tokens
+
+From the server's log, all 857 replies of 20 tokens or more between 2026-11-25 19:05 and 2026-11-26 17:16 PST, at all three temperatures. Speed is the reply's tokens over its writing time.
+
+| Prompt size, tokens | Replies | Tokens written | Speed, tok/s | Replies of 2,000 tokens or more | Their speed, tok/s |
+| --- | --- | --- | --- | --- | --- |
+| under 20,000 | 211 | 210,847 | 38.1 | 19 | 35.9 |
+| 20,000 to 30,000 | 170 | 263,748 | 28.4 | 18 | 27.7 |
+| 30,000 to 39,000 | 208 | 354,028 | 22.0 | 33 | 20.9 |
+| 39,000 to 50,000 | 157 | 324,725 | 18.2 | 35 | 17.6 |
+| 50,000 to 65,000 | 104 | 111,983 | 16.5 | 19 | 16.2 |
+| 65,000 to 80,000 | 7 | 7,636 | 13.7 | 2 | 14.3 |
+
+- Long turns: the model wrote long turns at 36 tok/s on a short conversation and at 14 to 16 tok/s past 50,000 tokens. The slowest single reply ran at 9.8 tok/s. At 131,072 tokens the same model wrote long turns at 9 to 10 tok/s, and at 65,536 it wrote one at 31 tok/s.
+- No conversation grew past 80,000 tokens: the worker compacted its conversation near 55,000 to 68,000 tokens.
+- A cap on one reply: 25 replies stopped at exactly 24,001 tokens and took 9 to 32 minutes each. Strata prints the cause at start-up: it limits thinking to 24,000 of the 32,000 output tokens the worker asks for. Most of the looping turns ran on to that cap.
+- Reading: of 71.7 minutes the fast server spent reading prompts in 585 requests up to the start of the 0.6 test, 48.4 minutes were prompts read again from the first token. Compaction accounts for 26.2 of them: 17.1 for the 25 requests that ask for a summary and 9.1 for the first request after each. Another 18.5 minutes went on 36 plain continuations that were read from the first token for a cause not found; no log keeps the request bodies.
+
+### Thinking loops by model and temperature
+
+| Model | Temperature | Attempts | Attempts with a loop | Loops |
+| --- | --- | --- | --- | --- |
+| fast | 0.1 | 14 | 11 | 16 |
+| fast | 1.0 | 4 | 0 | 0 |
+| fast | 0.6 | 3 | 1 | 5 |
+| large | 0.1 | 20 | 0 | 0 |
+| large | 1.0 | 5 | 0 | 0 |
+
+- The counts take every attempt that made at least one turn: coding and review tasks alike.
+- At 1.0 the fast model did not loop and used more turns: all three of its failed attempts ended at the limit of 80 turns.
+
+### Rerun of t19 to t23 at temperature 1.0
+
+Each task started from the commit its first run started from. The passing commits stay on their `lw/` branches and are not merged.
+
+| Task | Attempt | Route | Result | Minutes | Turns | Thinking loops | Cost estimate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| t19-watch-t1 | 1 | fast | failed a regression test, at the turn limit | 35.9 | 96 | 0 | $0.048 |
+| t19-watch-t1 | 2 | large | refused: the server was at 0.1 | 0.0 | | | |
+| t19-watch-t1 | 3 | fast | failed acceptance, at the turn limit | 37.1 | 81 | 0 | $0.050 |
+| t19-watch-t1 | 4 | large | stopped by hand for the shutdown | 74.5 | 18 | 0 | $0.098 |
+| t19-watch-t1 | 5 | large | stopped at the 45 min limit; its work passed | 45.0 | 40 | 0 | $0.060 |
+| t20-session-t1 | 1 | large | passed | 31.6 | 69 | 0 | $0.043 |
+| t21-overlay-t1 | 1 | fast | passed | 77.8 | 59 | 0 | $0.105 |
+| t22-app-t1 | 1 | large | stopped at the 45 min limit; its work passed | 45.0 | 43 | 0 | $0.059 |
+| t23-screen-t1 | 1 | fast | changed a file outside its paths, at the turn limit | 47.3 | 81 | 0 | $0.065 |
+| t23-screen-t1 | 2 | large | passed | 28.8 | 48 | 0 | $0.036 |
+
+Defects the orchestrator's review found in the passing work, as wrong behaviours plus other defects, which are untrue or empty comments and unneeded code. The reviews of the rerun were written before the orchestrator read the local reviews of it, with one exception: the fast model's review of t21 had been read.
+
+| Task | At 0.1: model, defects | At 1.0: model, defects |
+| --- | --- | --- |
+| t19-watch | fast, 1 + 3 | large, 0 + 2 |
+| t20-session | large, 0 + 0 | large, 0 + 0 |
+| t21-overlay | large, 0 + 0 | fast, 6 + 3 |
+| t22-app | large, 0 + 1 | large, 1 + 4 |
+| t23-screen | large, 0 + 3 | large, 0 + 2 |
+
+- The columns give what the orchestrator's review found before any local review was read, so that the two runs are counted the same way. The defects the large model's reviews added later are in the next section.
+- The fast model's t21-overlay at 1.0 passed every supplied test and the gate with six wrong behaviours, one of them a panic on a title that is not ASCII.
+- The large model passed three tasks at both temperatures. At 1.0 against 0.1 it took 31.6 against 25.8 minutes on t20, 45.0 against 31.2 on t22 and 28.8 against 40.3 on t23. Two of its passes at 1.0 were stopped at the 45-minute limit with the work already complete.
+
+### The local models as reviewers
+
+Each review ran at temperature 0.1 from a fresh context with the task text, the code, the tests and the library reference. "Found" is the share of the orchestrator's defects the review reported. The first wording of the task was used for the first run and the second wording for everything after.
+
+| Code reviewed | Reviewer | Reports written | Found | Missed by the orchestrator and confirmed in merged code | False statements | Minutes per review |
+| --- | --- | --- | --- | --- | --- | --- |
+| first run, t19 to t23 | fast | 5 of 5, one not in the asked form | 2 of 8 | 0 | 0 | 18 to 78 |
+| first run, t19 to t23 | large, first wording | 3 of 5 | 3 of 4 | 2 | 0 | 45 to 67 |
+| first run, t22 and t23 | large, second wording | 2 of 2 | 0 of 4 | 1 | 0 | 34.5 and 35.8 |
+| rerun, t19 to t23 | fast | 5 of 5, one not in the asked form | 1 of 18 | 0 | 1 | 29 to 51 |
+| rerun, t19 to t23 | large | 5 of 5 | 13 of 18 | 1 | 0 | 30 to 72 |
+
+- Wrong behaviours: the large model found all seven in the rerun's code and the fast model none. On the fast model's t21-overlay the large model wrote its own version from the task text, compared the two on 500,000 random calls, and reported every difference with a fix.
+- Defects the orchestrator had missed: the large model found four that hold in merged code, three untrue comments and one wrong behaviour. The fast model found none.
+- Arguable findings: in the rerun the large model reported four more that the task text does not settle, each marked by it as unsure. The orchestrator had seen two and not charged them. One is open for Jim: a script that is a symbolic link into another directory is not reloaded.
+- First wording: on clean code the large model went on searching for a defect it supposed was planted. Two of its five reviews ended with no report when the worker's compaction failed, and two more were first stopped at the 45-minute limit. The second wording says that nobody planted a defect and when to write the report; all seven reviews under it produced one.
+- The fast model looped in 9 of its 11 review attempts, the large model in none of its 15.
+
+### Test of the fast model at 0.6 with Strata's loop recovery on
+
+The server ran `serving/strata-qwen36-4090-96k-looprec.json`, which adds `"reasoning_loop_recovery": "recover"`, at temperature 0.6, the value the model's card gives for coding with thinking on.
+
+| Task | Result | Minutes | Turns | Thinking loops | Cost estimate | Defects in the passing work |
+| --- | --- | --- | --- | --- | --- | --- |
+| t19-watch-t06 | failed acceptance, at the turn limit | 172.4 | 81 | 5 | $0.231 | |
+| t21-overlay-t06 | passed | 46.5 | 46 | 0 | $0.061 | 2 + 3 |
+| t23-screen-t06 | passed | 25.9 | 72 | 0 | $0.032 | 4 + 4 |
+
+The fast model on the same three tasks at each temperature, one attempt each except t19 at 1.0:
+
+| Task | At 0.1 | At 1.0 | At 0.6 |
+| --- | --- | --- | --- |
+| t19-watch | passed in 80.7 min, 2 loops; defects 1 + 3 | failed twice at the turn limit | failed at the turn limit after 172.4 min, 5 loops |
+| t21-overlay | failed a regression test | passed in 77.8 min; defects 6 + 3 | passed in 46.5 min; defects 2 + 3 |
+| t23-screen | failed a regression test, 2 loops | failed at the turn limit | passed in 25.9 min; defects 4 + 4 |
+
+- Loop recovery did not fire once. Strata prints a line each time it does, and the server's output has none. Strata's own repetition measure, run afterwards over the five looping turns of t19-watch-t06, passes its threshold 10,000 to 42,000 characters into each. The server reads the config key and its tokenizer finds the sentence the recovery replaces; what held the recovery back is not found. The test therefore measures temperature 0.6 alone.
+- All five loops were in one attempt, and each ran to the cap of 24,000 thinking tokens. That attempt left debugging prints in its code and failed one of the twelve watcher tests.
+- The defect counts of the 0.6 work come from probes and a reading of the diff against the task, not from a full review. In t21 a title that is not ASCII shortens the top border or panics. In t23 the traceback is not cut in the message area, the name of the kept copy is in the body where a low box cuts it, two derives of the asked interface are missing and two public methods were added to `Frame`. All of it passed the supplied tests and the gate; two test cases were added to `tests/screen_reload.rs`.
+- One attempt per task is too few to rank the temperatures. The fast model passed one of the three tasks at 0.1, one at 1.0 and two at 0.6, and every piece of its passing work had at least one wrong behaviour.
+
+### Electricity and records
+
+- Electricity: the 48 attempts that ran on a server took 37.1 hours of attempt time and an estimated 24.9 kWh at the wall, $2.99 at $0.12 per kWh. The milestone's own 8 attempts were $0.42 of it, the 28 review attempts $1.69, the 9 attempts of the rerun $0.56 and the 3 of the 0.6 test $0.32. The dearest attempt was t19-watch-t06 at $0.23. Attempts that overlapped each carry the other's share, so the sum overstates. The smart plug is installed since 2026-11-26 and its power sensors are not enabled yet.
+- No tool call in any of the 47 recorded transcripts of these tasks names the off-limits file, the orchestrator's reference build or its review notes. No Claude route was used.
