@@ -2,7 +2,7 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-26 17:20 PST
+Last updated: 2026-11-26 17:21 PST
 
 ## In progress
 
@@ -15,6 +15,7 @@ Last updated: 2026-11-26 17:20 PST
 ## Waiting or blocked
 
 - Spec diff for section 2 and Appendix A.1: waiting for Jim to read it; it is in the working copy, not committed.
+- Jim to decide: record reviews with `lw review` for the 25 passed measurement tasks (7 coding runs at 1.0 and 0.6, 18 review tasks)? They show as waiting on review. `lw reviews` would count them into the escaped-defect figure, which now covers the 23 merged tasks.
 - Whole-PC power from the smart plug: waiting for Jim to enable the energy and power sensors in Home Assistant.
 - Exit test of `turtle/SPEC.md` section 6 D: waiting for Jim to run it with neovim (steps in `turtle/MILESTONES.md`) and tick the boxes.
 - Merge of turtle's `integration` branch to `main`: waiting for Jim's approval.
