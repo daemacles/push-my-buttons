@@ -33,7 +33,7 @@ and is never merged by this program.
 Usage:
     python3 -m lw.supervisor --project DIR init
     python3 -m lw.supervisor --project DIR run [--base REV] [--routes R,R,...] TASK_ID [TASK_ID ...]
-    python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect TEXT ...]
+    python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect "KIND: TEXT" ...]
                                                   [--attempt N | --takeover COMMIT]
     python3 -m lw.supervisor --project DIR reference
     python3 -m lw.supervisor --project DIR reviews
@@ -309,6 +309,9 @@ class Task:
     Attributes:
         id: The task's name, which is also its file name.
         kind: The kind of task, used to group routing statistics.
+        purpose: What the task is for, one of `records.PURPOSES`. It is
+            copied into every attempt record, so that measurement runs and
+            review tasks can be counted apart from the project's own tasks.
         goal: What the change must achieve, in prose.
         allowed: Glob patterns of the paths the task may change.
         acceptance: Commands that must exit zero for the task to be done.
@@ -332,6 +335,7 @@ class Task:
     overlay: Path | None
     routes: list[str]
     digest: str
+    purpose: str = records.DEFAULT_PURPOSE
 
 
 def load_project(root: Path) -> Project:
@@ -371,7 +375,8 @@ def load_task(project: Project, task_id: str) -> Task:
 
     Raises:
         FileNotFoundError: The task file does not exist.
-        ValueError: The task lacks a goal, allowed paths or acceptance commands.
+        ValueError: The task lacks a goal, allowed paths or acceptance
+            commands, or states a purpose that is not one of `records.PURPOSES`.
     """
     path = project.lw / "tasks" / f"{task_id}.toml"
     raw = path.read_bytes()
@@ -379,6 +384,9 @@ def load_task(project: Project, task_id: str) -> Task:
     for key in ("goal", "allowed", "acceptance"):
         if not data.get(key):
             raise ValueError(f"task {task_id}: '{key}' is required and must not be empty")
+    purpose = data.get("purpose", records.DEFAULT_PURPOSE)
+    if purpose not in records.PURPOSES:
+        raise ValueError(f"task {task_id}: 'purpose' must be one of {', '.join(records.PURPOSES)}, not {purpose!r}")
     overlay = project.lw / "tasks" / f"{task_id}.files"
     digest = hashlib.sha256(raw)
     if overlay.is_dir():
@@ -394,6 +402,7 @@ def load_task(project: Project, task_id: str) -> Task:
     return Task(
         id=task_id,
         kind=data.get("kind", "general"),
+        purpose=purpose,
         goal=data["goal"].strip(),
         allowed=list(data["allowed"]),
         acceptance=list(data["acceptance"]),
@@ -1234,6 +1243,7 @@ def _interrupted_attempt(
         "date": datetime.datetime.fromtimestamp(began).isoformat(timespec="seconds"),
         "task": task.id,
         "kind": task.kind,
+        "purpose": task.purpose,
         "digest": task.digest,
         "route_attempt": route_attempt,
         "passed": False,
@@ -1327,6 +1337,7 @@ def _start_attempt(
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "task": task.id,
         "kind": task.kind,
+        "purpose": task.purpose,
         "digest": task.digest,
         "route_attempt": route_attempt,
         "passed": False,
@@ -1448,6 +1459,27 @@ def _attempt_number(rec: dict) -> int:
     return 0
 
 
+# The kinds a recorded defect can have. A defect is written as its kind, a
+# colon and the description, so that defects can be counted by kind. A task
+# gap is a fault of the task text and not of the worker.
+DEFECT_KINDS = ("wrong behaviour", "wrong interface", "comment", "unneeded code", "task gap")
+
+
+def defect_kind(defect: str) -> str | None:
+    """Reads the kind a recorded defect was given.
+
+    Args:
+        defect: One defect as recorded, in any form.
+
+    Returns:
+        The kind, one of `DEFECT_KINDS`, when the text starts with it and a
+        colon and a description follows. None otherwise, which is the case
+        for every defect recorded before kinds were required.
+    """
+    head, colon, rest = defect.partition(":")
+    return head.strip() if colon and head.strip() in DEFECT_KINDS and rest.strip() else None
+
+
 def review_task(
     project: Project,
     task_id: str,
@@ -1478,7 +1510,8 @@ def review_task(
             is not merged.
         note: What the review found, in a sentence or two.
         defects: One entry per defect that passed every check and was found
-            in review. None or an empty list means none was found.
+            in review, each written as a kind from `DEFECT_KINDS`, a colon
+            and the description. None or an empty list means none was found.
         attempt: Number of the passing attempt under review, as in its branch
             name. None selects by the rules above.
         takeover: Commit that holds the orchestrator's finished work, in any
@@ -1489,13 +1522,17 @@ def review_task(
 
     Raises:
         FileNotFoundError: The task has no outcome yet.
-        ValueError: The verdict is not one of the two words, both ``attempt``
+        ValueError: The verdict is not one of the two words, a defect does
+            not start with a kind or has no description, both ``attempt``
             and ``takeover`` are given, the named attempt does not exist or
             did not pass, the takeover commit does not exist, or the task's
             latest run did not pass and neither argument says what to review.
     """
     if verdict not in ("accept", "reject"):
         raise ValueError(f"verdict must be accept or reject, not {verdict!r}")
+    for defect in defects or []:
+        if defect_kind(defect) is None:
+            raise ValueError(f"a defect starts with its kind and a colon, one of: {'; '.join(DEFECT_KINDS)}. Got {defect!r}")
     if attempt is not None and takeover is not None:
         raise ValueError("give an attempt or a takeover commit, not both")
     path = project.lw / "outcomes" / f"{task_id}.json"
@@ -1598,8 +1635,9 @@ def reviews_report(project: Project) -> str:
 
     Returns:
         The report. Each task appears once, with its latest verdict. The
-        closing line gives the share of reviewed tasks in which review found
-        at least one defect.
+        closing lines give the share of reviewed tasks in which review found
+        at least one defect and, when there is any defect, the number of
+        defects of each kind and of those recorded without a kind.
     """
     latest: dict[str, dict] = {}
     for review in records.load(project.lw / "records" / "reviews.jsonl"):
@@ -1611,6 +1649,10 @@ def reviews_report(project: Project) -> str:
         lines.append(f"| {task_id} | {r['route']}, {r['attempts']} | {r['level']} | {r['verdict']} | {defects} | {r['note']} |")
     flawed = sum(1 for r in latest.values() if r["defects"])
     lines += ["", f"Reviewed tasks: {len(latest)}. With at least one defect that passed every check: {flawed}."]
+    kinds = [defect_kind(d) for r in latest.values() for d in r["defects"]]
+    if kinds:
+        counts = [f"{k} {kinds.count(k)}" for k in DEFECT_KINDS] + [f"without a kind {kinds.count(None)}"]
+        lines.append(f"Defects by kind: {', '.join(counts)}.")
     return "\n".join(lines)
 
 
@@ -1688,7 +1730,8 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("task")
     review.add_argument("verdict", choices=["accept", "reject"])
     review.add_argument("--note", default="", help="what the review found")
-    review.add_argument("--defect", action="append", default=[], help="one defect that passed every check; repeatable")
+    review.add_argument("--defect", action="append", default=[],
+                        help=f"one defect that passed every check, as KIND: TEXT; repeatable. Kinds: {'; '.join(DEFECT_KINDS)}")
     review.add_argument("--attempt", type=int, help="number of the passing attempt under review, when it is not the latest run's")
     review.add_argument("--takeover", metavar="COMMIT", help="review work the orchestrator finished itself, held by this commit")
     sub.add_parser("reference", help="build the library documentation workers are pointed at")
@@ -1697,6 +1740,7 @@ def main(argv: list[str] | None = None) -> int:
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
     query.add_argument("--route")
     query.add_argument("--kind")
+    query.add_argument("--purpose", choices=records.PURPOSES, help="count only tasks with this purpose")
     args = ap.parse_args(argv)
 
     root = args.project.resolve()
@@ -1760,7 +1804,7 @@ def main(argv: list[str] | None = None) -> int:
             verdict = f" review:{o['verdict']}" if o.get("verdict") else ""
             print(f"{o['task']:<24} {o['state']:<11} waiting on {o.get('waiting_on', '-'):<20} {' '.join(checks)}{verdict}")
         return 0
-    rows = records.summary(project.lw / "records" / "attempts.jsonl", args.route, args.kind)
+    rows = records.summary(project.lw / "records" / "attempts.jsonl", args.route, args.kind, args.purpose)
     print(json.dumps(rows, indent=1))
     return 0
 

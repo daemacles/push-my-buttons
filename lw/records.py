@@ -21,6 +21,14 @@ from pathlib import Path
 # model, so it is left out of every yield figure.
 NOT_STARTED = ("launch", "settings", "interrupted")
 
+# What a task can be for, as its task file states it. A project task builds
+# the project, a measurement run tests a model or a setting on work that is
+# not merged, and a review task has a model review passed work.
+PURPOSES = ("project", "measurement", "review")
+
+# The purpose taken for a task file or an attempt record that states none.
+DEFAULT_PURPOSE = PURPOSES[0]
+
 
 def append(store: Path, record: dict) -> None:
     """Adds one attempt record to the store.
@@ -36,13 +44,17 @@ def append(store: Path, record: dict) -> None:
         fh.write(json.dumps(record) + "\n")
 
 
-def load(store: Path, route: str | None = None, kind: str | None = None) -> list[dict]:
-    """Reads attempt records, optionally only those of one route or one kind of task.
+def load(store: Path, route: str | None = None, kind: str | None = None, purpose: str | None = None) -> list[dict]:
+    """Reads attempt records, optionally only those of one route, one kind of task or one purpose.
 
     Args:
         store: The project's records file. A missing file counts as empty.
         route: Keep only attempts on this route. None keeps all routes.
         kind: Keep only attempts on this kind of task. None keeps all kinds.
+        purpose: Keep only attempts of tasks with this purpose, one of
+            `PURPOSES`. None keeps all. A record that states no purpose counts
+            as `DEFAULT_PURPOSE`, which is true of every record written
+            before task files could state one, whatever the task was for.
 
     Returns:
         The matching records, oldest first.
@@ -58,6 +70,8 @@ def load(store: Path, route: str | None = None, kind: str | None = None) -> list
             if route is not None and rec.get("route") != route:
                 continue
             if kind is not None and rec.get("kind") != kind:
+                continue
+            if purpose is not None and rec.get("purpose", DEFAULT_PURPOSE) != purpose:
                 continue
             out.append(rec)
     return out
@@ -83,13 +97,15 @@ def first_pass_yield(store: Path, route: str, kind: str, last_n: int) -> tuple[f
     return sum(1 for r in firsts if r.get("passed")) / len(firsts), len(firsts)
 
 
-def summary(store: Path, route: str | None = None, kind: str | None = None) -> list[dict]:
+def summary(store: Path, route: str | None = None, kind: str | None = None, purpose: str | None = None) -> list[dict]:
     """Totals the attempt history per route and kind of task.
 
     Args:
         store: The project's records file.
         route: Limit the summary to this route. None covers all routes.
         kind: Limit the summary to this kind of task. None covers all kinds.
+        purpose: Limit the summary to tasks with this purpose, as `load`
+            reads it. None covers all purposes.
 
     Returns:
         One row per route and kind with the attempt count, the pass count, the
@@ -97,7 +113,7 @@ def summary(store: Path, route: str | None = None, kind: str | None = None) -> l
         the attempts. Attempts whose worker never started or was interrupted are not counted.
     """
     groups: dict[tuple[str, str], list[dict]] = {}
-    for rec in load(store, route, kind):
+    for rec in load(store, route, kind, purpose):
         if rec.get("check_failed") in NOT_STARTED:
             continue
         groups.setdefault((rec.get("route", "?"), rec.get("kind", "?")), []).append(rec)

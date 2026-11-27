@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 26)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 27)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -259,7 +259,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 14:29 PST.
+**Last updated:** 2026-11-27 15:04 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -273,8 +273,8 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Worker launcher (`lw/worker.py`) | Built; used on real work. |
 | Sandbox (`lw/sandbox.py`) | Built; used on real work. Hidden paths (SAFE-9) are scripted only. |
 | Supervisor (`lw/supervisor.py`, command `bin/lw`) | Built; 127 attempts on real work, 47 of them review tasks, the rerun and the test of milestones 4 and 5. Its failure path has run on real work as far as the orchestrator: retries on one route, moves from the fast model to the large one, two tasks that went on to Sonnet, and one handed to the orchestrator. A worker stopped for repeating one call occurred on real work once, in milestone 5. The stop for capped thinking, built on 2026-11-27, is scripted only. The `jim` route and its note in the form of DOC-3 are scripted only. |
-| Attempt records and routing (`lw/records.py`) | Built; used on real work, including one route skipped for low yield. |
-| Review command (`lw review`, `lw reviews`) | Built; 33 reviews recorded, seven of them of measurement runs that were not merged, and four recorded again when a later review added to them. Reviewing an earlier run's attempt and reviewing a takeover are scripted only. |
+| Attempt records and routing (`lw/records.py`) | Built; used on real work, including one route skipped for low yield. A task's purpose in each record, built on 2026-11-27, is scripted only. |
+| Review command (`lw review`, `lw reviews`) | Built; 33 reviews recorded, seven of them of measurement runs that were not merged, and four recorded again when a later review added to them. Reviewing an earlier run's attempt and reviewing a takeover are scripted only. Defect kinds, built on 2026-11-27, are scripted only: the defects recorded before carry none. |
 | Project-wide gates, rules file, tool directories, fixed base commit, per-route limits, server settings checked per attempt | Built; used on real work. |
 | Stall rule that counts reading, hung-worker limit, retry after a gate-only failure | Built; the stall rule has run on real work, the other two are scripted only. |
 | Library documentation for workers (`lw reference`, `lw/apidoc.py`) | Built; used on real work since the reruns of 2026-11-23. |
@@ -362,7 +362,7 @@ flowchart TD
 
 - Project settings in `.lw/project.toml`: the regression commands, the gate commands every task must pass, protected paths, tool directories workers may write, paths hidden from workers, the commands that build library documentation, the order of routes with the server settings each local route requires, and the limits on a worker. `lw init` writes a starting file.
 - Optionally a rules file named in the settings. Its text is added to every worker's prompt, because local workers run in Claude Code's bare mode and do not load a project's `AGENTS.md` or `CLAUDE.md`.
-- A task file, `.lw/tasks/<id>.toml`: the goal in words, the paths the worker may change, and the acceptance commands that must succeed.
+- A task file, `.lw/tasks/<id>.toml`: the goal in words, the paths the worker may change, and the acceptance commands that must succeed. It may state a `purpose`, one of `project`, `measurement` and `review`; a file that states none is a project task.
 - Optional test files in `.lw/tasks/<id>.files/`. The orchestrator writes them, the supervisor copies them into the working copy, and the worker may not change them (CHK-1).
 - Optionally library documentation in `.lw/reference/`, built by `lw reference` from the project's `reference` commands. `lw/apidoc.py` turns a documentation tool's HTML pages into plain text files with an index. When the directory holds files, every worker's prompt names it and tells the worker to look an interface up there before reading a library's source. Each attempt records whether it had this.
 - A baseline, recorded by `lw init`: which regression tests already fail at the current commit, so that an old failure is not blamed on new work.
@@ -403,12 +403,12 @@ The acceptance and regression commands run inside the same sandbox, because they
 
 **Records and routing**
 
-- Every attempt is appended to `.lw/records/attempts.jsonl` with its route, kind of task, wall time, turns, token counts and result (CHK-8). A worker that was stopped writes no result line, so its turns and its token counts are taken from its output: the counts are the sum over the replies it finished.
-- `lw review <task> accept|reject` records the orchestrator's verdict, a note and each defect found. By default it reviews the attempt that passed in the latest run; `--attempt N` names a passing attempt of an earlier run, and `--takeover COMMIT` reviews work the orchestrator finished itself after a hand-off. `lw reviews` prints the log and how many reviewed tasks had a defect that passed every check.
+- Every attempt is appended to `.lw/records/attempts.jsonl` with its route, kind of task, the task's purpose, wall time, turns, token counts and result (CHK-8). A record written before 2026-11-27 states no purpose and is read as a project task, whatever its task was for. A worker that was stopped writes no result line, so its turns and its token counts are taken from its output: the counts are the sum over the replies it finished.
+- `lw review <task> accept|reject` records the orchestrator's verdict, a note and each defect found. A defect is written as its kind, a colon and the description; the kinds are wrong behaviour, wrong interface, comment, unneeded code and task gap, and a defect without one is refused. By default it reviews the attempt that passed in the latest run; `--attempt N` names a passing attempt of an earlier run, and `--takeover COMMIT` reviews work the orchestrator finished itself after a hand-off. `lw reviews` prints the log, how many reviewed tasks had a defect that passed every check, and the number of defects of each kind.
 - From these the supervisor computes first-pass yield: the share of tasks a route passed on its first attempt. An attempt whose worker never started, with the check `launch` or `settings`, is left out, and so is an `interrupted` one.
 - A route is skipped for a kind of task when its yield over its most recent tasks of that kind falls below a threshold. Both numbers are in the `[routing]` table.
 - A set fraction of passed tasks is marked for close review by the orchestrator, also set in `[routing]`.
-- `lw status` and `lw query` print these figures.
+- `lw status` and `lw query` print these figures. `lw query --purpose` counts only the tasks of one purpose.
 
 **What the supervisor does not do**
 
@@ -524,3 +524,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 24 | 2026-11-26 | ROLE-5 added at Jim's direction: the large model may review what the fast model passed, in addition to the orchestrator's review. OI-11 added: routing and the choice of models are looked at in depth after the first project's milestones. Section 2 records that milestone 4's exit test waits for milestone 5's example world. |
 | 25 | 2026-11-27 | Section 2 and A.1 record turtle's milestone 5: three tasks, the wrong-solution check and what passed it, the large model's two reviews under ROLE-5, the cap on thinking against a looping worker, and electricity. Two supervisor changes approved by Jim on 2026-11-27 are recorded in Appendix A: a worker is stopped when its thinking reaches the server's cap in two replies in a row, and a stopped attempt keeps its token counts. No requirement changed. |
 | 26 | 2026-11-27 | Corrections of stale facts, at Jim's direction. Section 2: milestones 4 and 5 of the first project are on its `main`, and the project's spec is named as `turtle/SPEC.md`. Section 4: the time limits and attempts per route as `turtle/.lw/project.toml` has them. Appendix A's "Last updated" line. No requirement changed. |
+| 27 | 2026-11-27 | Section 2 states first-pass yield by route from milestone 6's report. Two supervisor changes approved by Jim on 2026-11-27 are recorded in Appendix A: a task file states a purpose that is copied into every attempt record and can be queried, and a recorded defect carries a kind. No requirement changed. |

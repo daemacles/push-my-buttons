@@ -2,7 +2,7 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 14:32 PST
+Last updated: 2026-11-27 15:04 PST
 
 ## In progress
 
@@ -13,8 +13,9 @@ Last updated: 2026-11-27 14:32 PST
 
 ## Waiting or blocked
 
-- Jim runs `turtle/SPEC.md` section 6 by the steps in `turtle/MILESTONES.md` under "M6 exit test", ticks the boxes and approves the merge of turtle's `integration` to `main`. What his test finds goes into the report block.
-- Jim to read: the new finding in spec section 2, uncommitted, shown as a diff; and the three proposals under "Working conditions" in the report block.
+- Jim's run of `turtle/SPEC.md` section 6: turtle's `main` and `integration` are level at `0d52690` since 14:56. What his test found, if anything, is still to go into the report block of `MEASUREMENTS.md`.
+- Outer repository: `main` is behind `integration`; the merge waits for Jim's word.
+- `HANDOFF.md` names `TURTLE_SPEC.md`; it is to name `turtle/SPEC.md` at its next rewrite (approved 2026-11-27).
 - Jim to decide from the report: OI-9 and the questions for OI-11.
 - The `turtle2` rerun with Kata: after the routing review; needs Jim's ruling on a write path for Kata's database.
 - Routing and the choice of models (spec OI-11): to be looked at in depth after turtle's milestones, by Jim's decision of 2026-11-26. Milestone 5 adds: the fast model looped to the thinking cap four times in one attempt, 71 minutes.

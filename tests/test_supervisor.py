@@ -332,14 +332,56 @@ def test_same_size_edit_counts_as_a_change(project):
 
 def test_review_verdict_is_recorded_with_the_outcome(project, capsys):
     _run(project, ["good", "jim"])
-    supervisor.review_task(project, "fix-sub", "accept", "reads well", ["help text leaks notes"])
+    supervisor.review_task(project, "fix-sub", "accept", "reads well", ["comment: help text leaks notes"])
     outcome = json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())
     assert (outcome["verdict"], outcome["waiting_on"]) == ("accept", "merge")
     report = supervisor.reviews_report(project)
     assert "help text leaks notes" in report
     assert "Reviewed tasks: 1. With at least one defect that passed every check: 1." in report
+    assert "Defects by kind: wrong behaviour 0, wrong interface 0, comment 1, unneeded code 0, task gap 0, without a kind 0." in report
     assert supervisor.main(["--project", str(project.root), "status"]) == 0
     assert "review:accept" in capsys.readouterr().out
+
+
+# Milestone 6 of the first project could not count defects by kind, nor tell
+# measurement runs and review tasks from the project's own tasks except by
+# their names. A defect now carries a kind and a task file a purpose.
+
+
+def test_a_defect_without_a_kind_is_refused(project, capsys):
+    _run(project, ["good", "jim"])
+    for bad in ("help text leaks notes", "style: too long", "comment:  "):
+        with pytest.raises(ValueError, match="starts with its kind"):
+            supervisor.review_task(project, "fix-sub", "accept", defects=[bad])
+    assert "verdict" not in json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())
+    assert supervisor.main(["--project", str(project.root), "review", "fix-sub", "accept", "--defect", "no kind"]) == 1
+    assert supervisor.main(["--project", str(project.root), "review", "fix-sub", "accept", "--defect", "task gap: no limit stated"]) == 0
+    # A defect recorded before kinds existed is still reported, and counted as without one.
+    records.append(project.lw / "records" / "reviews.jsonl",
+                   {"task": "old", "route": "good", "attempts": 1, "level": "normal", "verdict": "accept", "defects": ["id zero panics"], "note": ""})
+    assert "task gap 1, without a kind 1." in supervisor.reviews_report(project)
+
+
+def test_a_tasks_purpose_is_recorded_and_can_be_queried(project, capsys):
+    task_file = project.lw / "tasks" / "fix-sub.toml"
+    plain = task_file.read_text()
+    store = project.lw / "records" / "attempts.jsonl"
+    _run(project, ["good", "jim"])
+    assert records.load(store)[0]["purpose"] == "project"
+    task_file.write_text('purpose = "measurement"\n' + plain)
+    _run(project, ["bad", "jim"])
+    assert [r["purpose"] for r in records.load(store)] == ["project", "measurement"]
+    assert [r["route"] for r in records.load(store, purpose="measurement")] == ["bad"]
+    # A record from before the setting existed counts as a project task.
+    records.append(store, {"task": "old", "route": "good", "kind": "bugfix", "route_attempt": 1, "passed": True})
+    assert len(records.load(store, purpose="project")) == 2
+    assert [(r["route"], r["attempts"]) for r in records.summary(store, purpose="project")] == [("good", 2)]
+    capsys.readouterr()
+    assert supervisor.main(["--project", str(project.root), "query", "--purpose", "measurement"]) == 0
+    assert [r["route"] for r in json.loads(capsys.readouterr().out)] == ["bad"]
+    task_file.write_text('purpose = "benchmark"\n' + plain)
+    with pytest.raises(ValueError, match="'purpose' must be one of"):
+        supervisor.load_task(project, "fix-sub")
 
 
 def test_review_needs_passed_work(project):
@@ -393,7 +435,7 @@ def test_orchestrator_takeover_can_be_reviewed(project, capsys):
     with pytest.raises(ValueError, match="does not exist"):
         supervisor.review_task(project, "fix-sub", "accept", takeover="no-such-commit")
     head = _git(project.root, "rev-parse", "HEAD").strip()
-    review = supervisor.review_task(project, "fix-sub", "accept", "finished by hand", ["a defect"], takeover="HEAD")
+    review = supervisor.review_task(project, "fix-sub", "accept", "finished by hand", ["wrong behaviour: a defect"], takeover="HEAD")
     assert (review["route"], review["commit"], review["level"]) == ("orchestrator", head, "close")
     assert "| fix-sub | orchestrator, 1 |" in supervisor.reviews_report(project)
     # The command line reports a refusal as a message and a non-zero status.
