@@ -334,3 +334,119 @@ Three tasks, one after the other, on the layout and settings of milestone 4: the
 - No tool call in any of the 9 recorded transcripts of these tasks, 335 calls in all, names the off-limits file, the orchestrator's reference solutions or its review notes. No Claude route was used.
 - Found beside the tasks: a key typed just after a change of the terminal's size stays unread until the next key. The cause is in the input reader crossterm uses by default. A fix that builds crossterm with its other reader was made and, by Jim's decision of 2026-11-27, taken out again: the action is unlikely and not worth three more crates. `turtle/DECISIONS.md` records the fault.
 - Decided by Jim on 2026-11-27 from this milestone: the `local` route's limit is 60 minutes; the supervisor stops a worker whose thinking reaches the server's cap in two replies in a row, which would have ended the fast model's attempt on t27 about 21 minutes sooner; and a stopped attempt keeps its token counts.
+
+## First project, milestone 6: acceptance and measurements (2026-11-27)
+
+No worker ran in this milestone and no model was asked anything. Every figure below is counted from `turtle/.lw/records/attempts.jsonl`, 127 records, and `turtle/.lw/records/reviews.jsonl`, 39 lines, by `runs/m6-scratch/tables.py`. The 39 lines are 33 tasks: t19, t21, t23 and t26 were recorded again when a later review added to them, six lines in all. The conditions changed between milestones, so a figure over all five mixes them: milestones 1 and 2 ran at temperature 1.0, and in milestone 2 a stall rule that counted only file changes stopped workers that were still reading.
+
+### State at the start
+
+- Both servers loaded: the fast model on port 8082 with 98,304 tokens, the large model on port 8080 with 131,072.
+- `cargo test --locked` in `turtle/`: 378 passed, none failed, no build warning. `sh scripts/gate.sh` exits 0. `--steps 4` exits 0 on the three worlds with piped output. `python3 -m pytest -q tests`: 45 passed.
+
+### First-pass yield by route and kind of task
+
+A route's first attempt on a task is the earliest record of that route on that task. Attempts whose worker never started and interrupted ones are left out, as the supervisor does. The 27 tasks of the project, t01 to t27:
+
+| Kind of task | `fast` | `local` | `sonnet` |
+| --- | --- | --- | --- |
+| rust-pure-module | 7 of 12 | 5 of 5 | |
+| rust-lua-module | 1 of 3 | 2 of 5 | 1 of 2 |
+| rust-terminal | | 1 of 3 | |
+| rust-cli | 1 of 1 | | |
+| rust-library-module | 1 of 1 | | |
+| lua-world | 3 of 4 | 0 of 1 | |
+| All | 13 of 21 | 8 of 14 | 1 of 2 |
+
+- The same split by conditions. Milestones 1 and 2, at temperature 1.0: `fast` 8 of 12, `local` 1 of 4. Milestones 3 to 5, at 0.1 with the library reference and the present stall rule: `fast` 4 of 8, `local` 7 of 10. The one remaining first attempt of `fast`, on t10, is the rerun of 2026-11-23 and passed.
+- `local` was the first route on 7 tasks and passed 4 at its first attempt. On the 7 tasks that came to it after `fast` had failed, it passed 4 at its first attempt.
+- 16 of the 27 tasks passed at the very first attempt of their first route.
+- The merged work came from `fast` on 14 tasks, from `local` on 10, from `sonnet` on 1, and 2 were finished by the orchestrator.
+- What failed `fast` since milestone 3: the time limit twice on t16 at a context of 131,072 tokens, a unit test of its own that it had not run with the whole suite on t21 and t23, and one call repeated on t27.
+
+Shown apart, not part of the figures above:
+
+| Runs | Route | First attempts passed |
+| --- | --- | --- |
+| t10 and t11 on other models | `glm`, `deepseek`, `deepseek-iq3s`, `q38-next` | 2 of 2 each |
+| t10 and t11 on other models | `q38-27b` | 0 of 2 |
+| Milestone 4 at temperature 1.0 | `fast-t1` | 1 of 3 |
+| Milestone 4 at temperature 1.0 | `local-t1` | 4 of 4 |
+| Milestone 4 at temperature 0.6 | `fast-t06` | 2 of 3 |
+| Review tasks; a pass is a report written | `fast` | 8 of 10 |
+| Review tasks | `local`, `local-review` | 11 of 15 |
+
+### Time
+
+- A passing attempt on the project's tasks took 2 to 81 minutes on `fast`, median 11, over 18 attempts, and 15 to 45 minutes on `local`, median 27, over 14.
+- Attempt time on the servers over the whole project: 81 hours. The project's tasks took 27.5 of them, `fast` 15.8 and `local` 11.6. The review tasks took 23.7, the runs at other temperatures 11.1 and the other models 18.9.
+- Of the 127 attempts 69 passed. The failures: 25 at the time limit, 8 stopped for no progress, 7 on an acceptance test, 7 interrupted by hand, 5 on a regression test, and 6 others.
+- Electricity is in each milestone's block; no attempt ran in this one.
+
+### Defects found after a task passed
+
+26 of the 27 merged tasks have a review record; t17-term has none. 18 of the 26 had at least one defect that every check passed, 44 defects in all. Each was corrected on `integration`.
+
+| Milestone | Tasks reviewed | With a defect | Defects |
+| --- | --- | --- | --- |
+| 1 | 8 | 2 | 3 |
+| 2 | 5 | 4 | 12 |
+| 3 | 4 | 4 | 5 |
+| 4 | 6 | 5 | 14 |
+| 5 | 3 | 3 | 10 |
+
+| Merged work written by | Tasks reviewed | With a defect | Defects |
+| --- | --- | --- | --- |
+| `fast` | 14 | 9 | 29 |
+| `local` | 10 | 8 | 12 |
+| `sonnet` | 1 | 0 | 0 |
+| The orchestrator, from the large model's attempt | 1 | 1 | 3 |
+
+- The share of tasks with a defect did not fall as the tests were made stronger. Most defects are of kinds no test sees: of milestone 4's 14, twelve were untrue or empty comments or code the task did not need.
+- Wrong behaviours and wrong interfaces in merged code: 14 in milestones 1 to 4, one of them a gap in the task text, and 3 in milestone 5, of which Jim's reading leaves 2 charged. `docs/TESTING.md` section 3 lists each. They are not counted by route here: before milestone 5 a recorded defect carries no kind, and sorting 44 texts by hand would be the orchestrator's judgement, not a measurement.
+- The seven measurement runs of milestone 4 that were not merged had 32 defects, six of the seven runs at least one.
+- Who found them, as far as it was measured: in milestone 4 the orchestrator found 10 of the 14 and the large model's review tasks the other 4. In milestone 5 the large model reported 6 of the orchestrator's 8 defects in the fast model's two passes and neither of the two wrong behaviours. The fast model as a reviewer reported 1 of 18.
+- No defect found by Jim's hand test is recorded yet. His run of section 6 in this milestone is the first test of the whole engine by a person since milestone 3; what it finds belongs here.
+
+### The off-limits file
+
+No tool call in the 120 transcripts under `turtle/.lw/runs/`, 4,856 calls in all, names the off-limits file. Only tool inputs were searched. None names `TURTLE_SPEC` or `turtle2` either.
+
+### For OI-9: when merges to `main` may go without Jim's approval
+
+Measured: 18 of 26 merged tasks, 69%, carried a defect past every check, and at least 16 of the 44 defects were wrong behaviours or interfaces. Review does not close the gap: the orchestrator missed 4 of 14 in milestone 4. Nothing measures what review still misses in merged code except Jim's hand test and his later comparison with the reference implementation.
+
+Options:
+1. Keep SAFE-7 as it is. The orchestrator's recommendation.
+2. Keep it for `main` and state a rate at which it is looked at again, for example no wrong behaviour in the last 10 reviewed tasks of a project.
+3. Relax it for a kind of task with a clean record. No kind has one: every kind with more than one task has had a defect.
+
+### For OI-11: routing and the choice of models
+
+Measured, with the small samples stated above:
+- Under the present conditions `fast` passed 4 of 8 first attempts and `local` 7 of 10. The routing threshold of the project's settings is 50%.
+- Work merged from `fast` carried 29 defects in 14 tasks, from `local` 12 in 10.
+- `fast` is quicker when it passes: a median of 11 minutes against 27.
+- As a reviewer the large model reported 13 of 18 defects and the fast model 1.
+- A pass by `fast` has so far cost a review task of 24 to 61 minutes on the large model and a longer review by the orchestrator. The orchestrator's own cost in cloud tokens per task is not measured.
+
+Questions for the review of routing, none answered here: whether `local` goes first for every kind but the pure modules; whether another model takes the RTX 4090, from the list in `PERMUTATIONS.md`; whether the large model's review of a pass becomes a fixed step; and what `fast`'s time limit should be, which still stands at the 4 hours of an unmeasured route although its passes took 2 to 81 minutes.
+
+### Facts for section 6 F
+
+- Entity state: `src/entity.rs`, 190 lines, names neither the Lua crate nor the terminal crate. `mlua` is named in `src/bridge.rs`, `src/script.rs` and `src/session.rs`; `crossterm` in `src/term.rs` only; `notify` in `src/watch.rs` only; `clap` in `src/cli.rs` only.
+- Size: 22 Rust source files, 7,733 lines with their documentation and unit tests, and 34 files under `tests/`.
+- The Lua contract is `docs/LUA_API.md`, 99 lines. The three worlds are 608, 181 and 208 lines of Lua with their documentation.
+- Known and left by Jim's decision: a key typed during a change of the window's size waits for the next key; a script reached through a symbolic link into another directory is not reloaded.
+
+### Working conditions (META-1)
+
+What blocked or slowed a step:
+- HANDOFF.md and spec section 2 named `TURTLE_SPEC.md` as a file to read, and Jim's instruction for this chat puts every turtle specification outside `turtle/` off limits. Cost: one refused command. Proposal: both name `turtle/SPEC.md` only; the spec does since draft 26, HANDOFF.md at its next rewrite.
+- The records do not say what an attempt was for. Measurement runs and review tasks are told from the project's tasks by their names, and the reruns of t10 and t11 carry the names of the project's own tasks. Proposal: a `purpose` entry in a task file, `project`, `measurement` or `review`, copied into every attempt record, and `lw query` filtered by it.
+- A recorded defect is free text. Proposal: `lw review --defect` takes a kind, one of wrong behaviour, wrong interface, comment, unneeded code and task gap, so that defects can be counted by kind and route.
+- Seven attempt records have no transcript file to search. Not looked into.
+
+Workarounds: the scratch script classifies tasks by name, where a recorded purpose would be the direct way.
+
+Nothing else held the work back. No worker ran, so there is nothing to report from transcripts.

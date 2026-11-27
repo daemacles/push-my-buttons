@@ -2,19 +2,21 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 14:22 PST
+Last updated: 2026-11-27 14:32 PST
 
 ## In progress
 
-- Milestone 6 of turtle, acceptance and measurements: the plan is with Jim; nothing starts before his go-ahead. No worker is running.
+- Milestone 6 of turtle: the report is the last block of `MEASUREMENTS.md`. No worker is running.
 
 ## Queued, in this order
 
-- Spec section 2: say that milestones 4 and 5 are on turtle's `main`; show Jim the diff first.
 
 ## Waiting or blocked
 
-- Jim's ticks in turtle's SPEC.md section 6 A, B (first two boxes) and D: he runs all of section 6 in milestone 6. The steps are in `turtle/MILESTONES.md` under "M5 exit test: the steps".
+- Jim runs `turtle/SPEC.md` section 6 by the steps in `turtle/MILESTONES.md` under "M6 exit test", ticks the boxes and approves the merge of turtle's `integration` to `main`. What his test finds goes into the report block.
+- Jim to read: the new finding in spec section 2, uncommitted, shown as a diff; and the three proposals under "Working conditions" in the report block.
+- Jim to decide from the report: OI-9 and the questions for OI-11.
+- The `turtle2` rerun with Kata: after the routing review; needs Jim's ruling on a write path for Kata's database.
 - Routing and the choice of models (spec OI-11): to be looked at in depth after turtle's milestones, by Jim's decision of 2026-11-26. Milestone 5 adds: the fast model looped to the thinking cap four times in one attempt, 71 minutes.
 - Whole-PC power from the smart plug: waiting for Jim to enable the energy and power sensors in Home Assistant.
 - Jim to decide, still open from 2026-11-25: should a good reload delete the last-good copy of a script?
