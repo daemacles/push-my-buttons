@@ -2,7 +2,7 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 15:13 PST
+Last updated: 2026-11-27 15:47 PST
 
 ## In progress
 
@@ -10,16 +10,13 @@ Last updated: 2026-11-27 15:13 PST
 
 ## Queued, in this order
 
+1. A plan for PLAN-1 to PLAN-5 (spec section 3), with task state in plain files. Jim's go-ahead on the plan comes first (HOW-1).
+2. turtle task t28: a good reload deletes the last-good copy of the script. Decided by Jim on 2026-11-27: the back-up is the user's business and the toy stays simple. Not started; it needs a task file, tests, a line in `turtle/DECISIONS.md` and a change to step 2's note in `turtle/MILESTONES.md`.
+3. The review of routing and the choice of models (spec OI-11), after the PLAN work. It is to try the llama.cpp build Unsloth's model pages use, which also answers for Strata's loop recovery that never fired. Figures: the block of milestone 6 in `MEASUREMENTS.md`.
+4. The `turtle2` rerun with Kata, after the routing review. It needs Jim's ruling on a write path for Kata's database, which defaults to `~/.kata`.
 
 ## Waiting or blocked
 
-- `HANDOFF.md` names `TURTLE_SPEC.md`; it is to name `turtle/SPEC.md` at its next rewrite (approved 2026-11-27).
-- Jim to decide from the report: OI-9 and the questions for OI-11.
-- The `turtle2` rerun with Kata: after the routing review; needs Jim's ruling on a write path for Kata's database.
-- Routing and the choice of models (spec OI-11): to be looked at in depth after turtle's milestones, by Jim's decision of 2026-11-26. Milestone 5 adds: the fast model looped to the thinking cap four times in one attempt, 71 minutes.
-- Whole-PC power from the smart plug: waiting for Jim to enable the energy and power sensors in Home Assistant.
-- Jim to decide, still open from 2026-11-25: should a good reload delete the last-good copy of a script?
-- Proposal, Jim to decide: raise the point where workers compact; it fires near 55,000 tokens on a 98,304-token server.
-- Known gap in turtle's tests: a hash that mixes the seed in last makes seeds six apart the same map moved by 42 tiles, and the test tries moves up to 24. The merged world does not have the fault.
-- Strata's loop recovery never fired in the 0.6 test: blocked, it needs a run with Strata's debug output or a question to Strata's author.
-- The 36 full re-reads on plain continuations of the fast server: blocked, the cause needs the request bodies and no log keeps them.
+1. Jim to decide: how to raise the point where workers compact to 80,000 tokens. A worker asks for up to 32,000 output tokens, and 80,000 plus 32,000 is more than the 98,304 tokens the fast server holds. The orchestrator's question with options is in the chat of 2026-11-27.
+2. Whole-PC power from the smart plug (spec OI-10): low priority by Jim's word of 2026-11-27. Bring it up when he asks what to do next and nothing presses. It waits for the energy and power sensors in Home Assistant.
+3. `HANDOFF.md` says no merge to `main` without Jim's approval; SAFE-7 is relaxed since draft 28. To be corrected at its next rewrite.
