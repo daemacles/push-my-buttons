@@ -106,7 +106,7 @@ The large model's rerun put the slug at the end of a file name that is not UTF-8
 
 ### 3.6 Milestone 5, t26-world-terrain: the first leak under the new process
 
-Task: the land and sea of `world.lua`, a map computed from the seed and a tile's coordinates. The fast model passed at its first attempt. The tests were written by the process of section 5: a reference of mine, ten tests, and a wrong-solution check of 74 variants, all caught. Three wrong behaviours still passed.
+Task: the land and sea of `world.lua`, a map computed from the seed and a tile's coordinates. The fast model passed at its first attempt. The tests were written by the process of section 5: a reference of mine, ten tests, and a wrong-solution check of 74 variants, all caught. Three things I counted as wrong behaviours still passed. Jim's reading on 2026-11-27 takes the first out of the count: the task asked for a number that "looks random" and said nothing of a map that repeats, so the fault there is the task's, which is mine, and not the worker's. The row stays as a record of what an under-defined point lets through.
 
 | Defect | Why my tests passed it | What my reasoning missed |
 | --- | --- | --- |

@@ -120,12 +120,17 @@ repeat_calls = 3
 # Seconds without any output from a worker that stop it as hung. Zero turns
 # the check off.
 idle_s = 600
+# The serving model's limit on the thinking of one reply, in tokens. A worker
+# whose thinking reaches it in `capped_replies` replies in a row is stopped as
+# looping. Zero turns the check off; set it to the server's own limit.
+thinking_cap_tokens = 0
+capped_replies = 2
 max_changed_lines = 400
 gate_timeout_s = 900
 
 # A route may have its own worker limits, for a model much slower or faster
-# than the others. Any of max_turns, timeout_s, stall_turns, repeat_calls and
-# idle_s may be given, and `attempts` in place of attempts_per_route. What a
+# than the others. Any of max_turns, timeout_s, stall_turns, repeat_calls,
+# idle_s, thinking_cap_tokens and capped_replies may be given, and `attempts` in place of attempts_per_route. What a
 # route does not give comes from the values above. Example:
 # [bounds.routes.glm]
 # timeout_s = 5400
@@ -245,6 +250,8 @@ class Project:
             "stall_turns": 8,
             "repeat_calls": 3,
             "idle_s": 0,
+            "thinking_cap_tokens": 0,
+            "capped_replies": 2,
             "max_changed_lines": 400,
             "gate_timeout_s": 900,
         }
@@ -1121,6 +1128,8 @@ def _run_task(project: Project, task_id: str, base: str | None, routes: list[str
                 stall_turns=int(project.bound("stall_turns", route_name)),
                 repeat_calls=int(project.bound("repeat_calls", route_name)),
                 idle_s=float(project.bound("idle_s", route_name)),
+                thinking_cap_tokens=int(project.bound("thinking_cap_tokens", route_name)),
+                capped_replies=int(project.bound("capped_replies", route_name)),
             )
             gate_retries = int(project.routing.get("gate_retries", 1))
             route_attempt = 0

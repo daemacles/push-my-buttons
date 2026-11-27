@@ -213,7 +213,10 @@ def test_extra_local_models_are_routes(project):
 # project-wide gates and rules, a tool cache, hidden paths, a fixed base
 # commit, a hung worker, turn counts of stopped workers, and review verdicts.
 
-_ALL_MODES = ("good", "bad", "tamper", "outside", "loop", "stall", "silent", "lint", "peek", "cache", "research", "chatter")
+_ALL_MODES = (
+    "good", "bad", "tamper", "outside", "loop", "stall", "silent", "lint", "peek", "cache", "research", "chatter",
+    "ponder", "muse",
+)
 
 
 def test_project_gate_failure_gets_one_more_try_on_the_same_route(project):
@@ -286,6 +289,39 @@ def test_stopped_worker_still_has_a_turn_count(project):
     outcome = _run(project, ["stall", "jim"])
     # The stand-in was killed before it could print a result line.
     assert outcome["attempts"][0]["num_turns"] >= 5
+
+
+def test_worker_that_thinks_to_the_cap_twice_running_is_stopped(project):
+    # Every reply of this worker thinks for thirty tokens and makes a call it
+    # has not made before, so neither the repeat rule nor the stall rule sees it.
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    project.bounds = {"timeout_s": 60, "stall_turns": 5, "repeat_calls": 3, "thinking_cap_tokens": 30}
+    outcome = _run(project, ["ponder", "jim"])
+    attempt = outcome["attempts"][0]
+    assert attempt["check_failed"] == "bound:thinking_cap"
+    # It is stopped inside its second reply, so one reply was finished and counted.
+    assert attempt["num_turns"] == 1
+    assert (attempt["input_tokens"], attempt["output_tokens"]) == (120, 34)
+
+
+def test_capped_thinking_must_be_in_a_row_and_the_check_can_be_off(project):
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    # Three capped replies, each followed by a short one: not a loop.
+    project.bounds = {"timeout_s": 60, "thinking_cap_tokens": 30}
+    assert _run(project, ["muse", "jim"])["state"] == "passed"
+    # With no cap given, a worker that always thinks long runs to its other limits.
+    project.bounds = {"timeout_s": 4, "stall_turns": 0}
+    # The outcome also lists the attempt of the run above; the last is this run's.
+    assert _run(project, ["ponder", "jim"])["attempts"][-1]["check_failed"] == "bound:timeout"
+
+
+def test_stopped_worker_still_has_its_token_counts(project):
+    project.fake_routes = {m: [*FAKE, m] for m in _ALL_MODES}
+    project.bounds = {"timeout_s": 3, "stall_turns": 0}
+    attempt = _run(project, ["ponder", "jim"])["attempts"][0]
+    assert attempt["check_failed"] == "bound:timeout"
+    assert attempt["output_tokens"] >= 34 and attempt["output_tokens"] % 34 == 0
+    assert attempt["input_tokens"] == attempt["output_tokens"] // 34 * 120
 
 
 def test_same_size_edit_counts_as_a_change(project):

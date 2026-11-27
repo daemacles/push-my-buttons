@@ -60,8 +60,8 @@ class WorkerRun:
         model: Model id the worker was asked to use.
         exit_code: Process exit status. None means the process was killed.
         stopped_by: Why the launcher ended the run early: ``timeout``,
-            ``no_progress``, ``repeat_call`` or ``idle``, or ``interrupted``
-            when the supervisor itself was stopped. Empty when the worker
+            ``no_progress``, ``repeat_call``, ``thinking_cap`` or ``idle``, or
+            ``interrupted`` when the supervisor itself was stopped. Empty when the worker
             ended by itself.
         wall_s: Wall-clock duration of the process in seconds.
         num_turns: Turns the worker reported. For a worker that was stopped
@@ -69,9 +69,11 @@ class WorkerRun:
         is_error: The worker's own error flag. True when no result line was written.
         permission_denials: Count of tool calls the permission rules refused.
         input_tokens: Input tokens the worker reported for the whole run,
-            including cached ones. Zero when no result line was written.
+            including cached ones. For a worker that wrote no result line, the
+            sum of what its event stream reports for each finished reply.
         output_tokens: Output tokens the worker reported for the whole run.
-            Zero when no result line was written.
+            For a worker that wrote no result line, the sum over its finished
+            replies; the reply it was stopped in is not counted.
         result_text: The worker's closing message. It is a claim, not evidence.
         transcript: Path of the file holding the worker's event stream.
     """
@@ -109,6 +111,12 @@ class Bounds:
             a loop. Zero disables the check.
         idle_s: Seconds without any line of output from the worker that
             counts as a hung worker. Zero disables the check.
+        thinking_cap_tokens: The serving model's limit on the thinking of one
+            reply, in tokens. A reply whose thinking reaches it counts as
+            capped. Zero disables the check.
+        capped_replies: Number of capped replies in a row that stops the
+            worker. Measured on the first project: a model that thought to
+            the cap twice running was repeating itself and went on doing so.
     """
 
     max_turns: int = 40
@@ -116,6 +124,8 @@ class Bounds:
     stall_turns: int = 8
     repeat_calls: int = 3
     idle_s: float = 0.0
+    thinking_cap_tokens: int = 0
+    capped_replies: int = 2
 
 
 @dataclass
@@ -420,6 +430,10 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
     last_call = None
     last_msg_id = None
     repeats = 0
+    # Thinking tokens of the reply now arriving, and how many replies in a row
+    # have reached the cap, this one included once it does.
+    thinking = 0
+    capped = 0
     reason = ""
     last_output = start
     while True:
@@ -451,6 +465,22 @@ def _watch(proc: subprocess.Popen, out, cwd: Path, bounds: Bounds, start: float)
             out.write(line)
         out.flush()
         if not isinstance(event, dict):
+            continue
+        if event.get("type") == "stream_event" and bounds.thinking_cap_tokens:
+            inner = event.get("event") or {}
+            if inner.get("type") == "message_start":
+                # A reply that stayed under the cap ends the run of capped ones.
+                if thinking < bounds.thinking_cap_tokens:
+                    capped = 0
+                thinking = 0
+            elif (inner.get("delta") or {}).get("type") == "thinking_delta":
+                # The stream carries one such event per token of thinking.
+                thinking += 1
+                if thinking == bounds.thinking_cap_tokens:
+                    capped += 1
+                    if capped >= bounds.capped_replies:
+                        reason = "thinking_cap"
+                        break
             continue
         if event.get("type") != "assistant":
             continue
@@ -513,15 +543,24 @@ def _end(proc: subprocess.Popen, kill: bool) -> None:
         proc.wait()
 
 
+#: The fields of a usage record that together are the input tokens of a reply
+#: or of a run, cached ones included.
+_INPUT_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
 def _fill_from_transcript(run: WorkerRun, transcript: Path) -> None:
     """Copies the worker's own closing figures from its event stream into the record.
 
     A worker that was killed writes no result line. Its record then keeps the
-    failure defaults, except that its turns are counted from the stream.
+    failure defaults, except that its turns and its tokens are counted from the
+    stream. Each finished reply ends with a stream event that gives its token
+    counts; measured on a worker that ended by itself, their sum equals the
+    totals of the result line.
     """
     result = None
     turns = 0
     last_msg_id = None
+    stream_in = stream_out = 0
     with open(transcript, encoding="utf-8") as fh:
         for line in fh:
             try:
@@ -532,6 +571,12 @@ def _fill_from_transcript(run: WorkerRun, transcript: Path) -> None:
                 continue
             if event.get("type") == "result":
                 result = event
+            elif event.get("type") == "stream_event":
+                inner = event.get("event") or {}
+                if inner.get("type") == "message_delta":
+                    usage = inner.get("usage") or {}
+                    stream_in += sum(int(usage.get(k) or 0) for k in _INPUT_KEYS)
+                    stream_out += int(usage.get("output_tokens") or 0)
             elif event.get("type") == "assistant":
                 # One model turn arrives as several events with the same message id.
                 msg_id = (event.get("message") or {}).get("id")
@@ -540,14 +585,13 @@ def _fill_from_transcript(run: WorkerRun, transcript: Path) -> None:
                     last_msg_id = msg_id
     if result is None:
         run.num_turns = turns
+        run.input_tokens = stream_in
+        run.output_tokens = stream_out
         return
     usage = result.get("usage") or {}
     run.num_turns = int(result.get("num_turns") or 0)
     run.is_error = bool(result.get("is_error"))
     run.permission_denials = len(result.get("permission_denials") or [])
-    run.input_tokens = sum(
-        int(usage.get(k) or 0)
-        for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    )
+    run.input_tokens = sum(int(usage.get(k) or 0) for k in _INPUT_KEYS)
     run.output_tokens = int(usage.get("output_tokens") or 0)
     run.result_text = str(result.get("result") or "")[:2000]

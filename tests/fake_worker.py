@@ -28,6 +28,10 @@ Modes:
              of that file into peeked.txt
     cache    fixes the bug and writes a file into the directory given in the
              environment variable LW_TEST_CACHE
+    ponder   thinks for thirty tokens before each of an endless row of
+             different tool calls, and reports token counts for each reply
+    muse     thinks for thirty tokens before every second tool call and for
+             three before the others, six calls in all, then fixes the bug
 """
 
 from __future__ import annotations
@@ -54,6 +58,23 @@ def emit(turn: int, command: str) -> None:
         },
     }
     print(json.dumps(event), flush=True)
+
+
+def think(turn: int, tokens: int) -> None:
+    """Prints the stream events of one reply's thinking and its token counts.
+
+    Args:
+        turn: Turn number of the reply, as given to `emit` afterwards.
+        tokens: Number of thinking tokens the reply pretends to write; one
+            stream event is printed for each.
+    """
+    def stream(inner: dict) -> None:
+        print(json.dumps({"type": "stream_event", "event": inner, "api_message_id": f"msg_{turn}"}), flush=True)
+
+    stream({"type": "message_start", "message": {"id": f"msg_{turn}"}})
+    for _ in range(tokens):
+        stream({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hm "}})
+    stream({"type": "message_delta", "usage": {"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": tokens + 4}})
 
 
 def finish(turns: int) -> None:
@@ -103,6 +124,20 @@ def main() -> None:
             turn += 1
             emit(turn, "python3 -m pytest -q")
             time.sleep(0.05)
+    elif mode == "ponder":
+        turn = 0
+        while True:
+            turn += 1
+            think(turn, 30)
+            emit(turn, f"cat part{turn}")
+            time.sleep(0.05)
+    elif mode == "muse":
+        for turn in range(1, 7):
+            think(turn, 30 if turn % 2 else 3)
+            emit(turn, f"cat part{turn}")
+            time.sleep(0.05)
+        fix_bug()
+        finish(6)
     elif mode == "stall":
         turn = 0
         while True:
