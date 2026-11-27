@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 23)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 24)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -84,7 +84,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 
 **First project**
 - The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is a toy: an end-to-end example to exercise this system while it is built. The system is the purpose. Jim has a reference implementation of the same project and will measure this build against it once the system is complete. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
-- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestone 4, hot reload and the error box, is built on its `integration` branch and waits for Jim's exit test and his approval to merge. Milestones 5 and 6 are not started.
+- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestone 4, hot reload and the error box, is built on its `integration` branch. Jim runs its exit test once the larger example world of milestone 5 exists, and it merges on his approval. Milestone 5 is next; milestone 6 is not started.
 - 24 tasks so far. 21 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
 - Every task names one file that workers must not read. By Jim's choice it is enforced by task text alone, and the project's `hidden` list is empty. The tool inputs of every transcript are searched for the file's name after each milestone; none has named it.
 
@@ -92,7 +92,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 Each finding is small-sample. The conditions are in the block of `MEASUREMENTS.md` named in brackets.
 - **The local models do the routine coding.** Of 75 recorded attempts at the first project's own tasks 39 passed, 37 of them on locally served models. Milestone 1 needed no Claude worker; milestones 3 and 4 used none. In milestone 4 the large model passed all five of its attempts and the fast model one of three; both of its failures were on a unit test the worker wrote itself and never ran with the whole suite. [milestones 1 to 4]
 - **Passing every check is not being right.** 15 of the 23 merged tasks had at least one defect that no check caught; the orchestrator fixed each before or after merging. `lw reviews` also lists seven measurement runs that were not merged, six of them with such a defect, and so prints 21 of 30. This is the escaped-defect figure SAFE-7 waits for (OI-9). The orchestrator's review is not complete either: of the 14 defects of milestone 4 it found 10, and the large model's review tasks found the other 4 afterwards. [milestones 1 to 4]
-- **The large model finds defects as a reviewer and the fast model does not.** Each reviewed five pieces of passed work from a fresh context, with the task text, the code, the tests and the library reference. Of 18 defects the orchestrator had found in them, the large model reported 13, all 7 wrong behaviours among them, and the fast model reported 1 and no wrong behaviour. The large model also found 4 defects in merged code that the orchestrator had missed, and stated nothing false. One of its reviews takes 29 to 72 minutes. A review task has to say that the code may be clean and when to write the report: without that the large model searched for a defect it supposed was planted, and 2 of 5 reviews ended with no report. [milestone 4]
+- **The large model finds defects as a reviewer and the fast model does not.** Each reviewed five pieces of passed work from a fresh context, with the task text, the code, the tests and the library reference. Of 18 defects the orchestrator had found in them, the large model reported 13, all 7 wrong behaviours among them, and the fast model reported 1 and no wrong behaviour. The large model also found 4 defects in merged code that the orchestrator had missed, and stated nothing false. One of its reviews takes 29 to 72 minutes. Jim allowed such reviews of the fast model's passes on 2026-11-26 (ROLE-5). A review task has to say that the code may be clean and when to write the report: without that the large model searched for a defect it supposed was planted, and 2 of 5 reviews ended with no report. [milestone 4]
 - **The orchestrator's own faults cost more attempts than weak models did in milestones 2 and 3:** a stall limit that stopped workers still reading, an acceptance test that was not linted, an acceptance check no correct program could meet, and a task text that left out an existing test. CHK-10 follows from these. [milestones 2 and 3]
 - **Library documentation decides for the fast model.** With built documentation of the project's libraries it passed 2 of 2 benchmark runs on the first attempt; without it, 0 of 4 attempts. The large model passed either way. [reruns]
 - **Sampling.** Milestones 1 and 2 ran at the model cards' temperature of 1.0; everything on layout B since runs at 0.1. The effect was not measured apart from other changes. Removing the fast model's presence penalty showed no gain. In milestone 4 the fast model repeated itself in long thinking turns in 11 of 14 attempts at 0.1, in none of 4 at 1.0, where its three failures ended at the limit of 80 turns instead, and in 1 of 3 at 0.6. The large model did so in none of 25 attempts at 0.1 and 1.0. Strata's loop recovery was switched on for the run at 0.6 and never fired; the cause is not found. On three tasks tried once at each temperature the fast model passed 1, 1 and 2, too few to choose a temperature by. [sampling temperature; reruns; milestone 4]
@@ -113,10 +113,11 @@ Each finding is small-sample. The conditions are in the block of `MEASUREMENTS.m
 ## 3. Requirements
 
 ### Roles
-- ROLE-1. The orchestrator MUST own requirements-to-plan work, task decomposition, review of results and integration. It MUST NOT route those to a local model.
+- ROLE-1. The orchestrator MUST own requirements-to-plan work, task decomposition, review of results and integration. It MUST NOT route those to a local model, except as ROLE-5 allows.
 - ROLE-2. Routine implementation tasks MUST go to a local worker first. A task goes to a Claude worker or to the orchestrator itself only after the local route has failed its checks, or when recorded results (CHK-8) show that kind of task fails locally.
 - ROLE-3. Jim decides requirements, trade-offs, scope changes and anything irreversible. The system MUST bring such a decision to him as a short question with options, and MUST NOT decide it for him.
 - ROLE-4. Delegation MUST need no manual relaying by Jim. He must be able to state a requirement and later review a result.
+- ROLE-5. The large model MAY review work that the fast model passed. It does so as a task of its own, from a fresh context, with the task text, the code, the tests and the library reference. The orchestrator MUST check each defect such a review reports before acting on it. The review adds to the orchestrator's own and does not replace it: the verdict recorded under CHK-7 stays the orchestrator's.
 
 ### Orchestrator and worker separation
 - SEP-1. Your own session MUST keep talking to Anthropic. `ANTHROPIC_BASE_URL` and the other local-endpoint variables MUST be set only in the environment of a local worker's subprocess, never in a shell profile, a Claude Code settings file or your own environment.
@@ -221,6 +222,7 @@ These are yours to choose and to change. State a change and its reason to Jim, a
 - CHK-8: the record of those runs exists and can be queried by route and kind of task.
 - SAFE-7: after an unattended batch, the main branch is unchanged.
 - MOD-2, STO-3: each measurement is in `MEASUREMENTS.md` or a results file with date, layout and command, and no such file contains a credential.
+- ROLE-5: a task that the large model reviewed has the orchestrator's verdict recorded with `lw review`, and its note says which of the recorded defects the large model's review reported.
 - META-1: each milestone report has a section on working conditions with the three lists, or the statement that there was nothing to list.
 - DOC-0: section 8 holds no settled issue, and section 2 holds no figure without a record in `MEASUREMENTS.md` or a results file.
 - DOC-1 to DOC-3: a reader with only the spec can name the part responsible for a given failed check. A forced escalation to Jim produces a note with the four items of DOC-3.
@@ -240,7 +242,7 @@ One at a time (HOW-1). Files go in `$HOME/programming/push-my-buttons`. A measur
 
 **Deliverable 6.** Find how many workers at once give the most finished work per hour. Parallel runs were built into the supervisor at Jim's request on 2026-11-25, ahead of this measurement, and two workers, one on each model, ran milestone 3 of the first project. Still to do: raise the number of workers on the fast model step by step. At each step report tasks passed per hour, first-pass yield, decode and prefill speed per request, time to first token, peak RAM and VRAM, swap use, and attempts lost to a time limit or an out-of-memory failure. Stop raising the number when throughput falls or a server fails. Repeat the sweep with small tasks and with tasks of the size of the first project's largest module, because the best number may depend on task size. The supervisor lets one worker at a time use a model server; more than one per server is built only if the figures support it.
 
-The order of work from here: milestones 4 to 6 of the first project (section 2), then PLAN-1 to PLAN-5, then Jim's comparison of the first project with his reference implementation.
+The order of work from here: milestones 4 to 6 of the first project (section 2), then the review of routing and model choice (OI-11) and PLAN-1 to PLAN-5, then Jim's comparison of the first project with his reference implementation.
 
 ## 8. Open issues
 
@@ -252,10 +254,11 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 - OI-8. **Other models and their tuning.** Jim put off tuning Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp on 2026-11-25. The permutations still to test are in `PERMUTATIONS.md`. Open: whether any of them should replace or join a route.
 - OI-9. **When merges to `main` may go without Jim's approval.** SAFE-7 holds until the escaped-defect rate is measured and Jim relaxes it. The measurement so far is in section 2. Open: Jim's decision, and the rate he would accept.
 - OI-10. **Power of the rest of the machine.** Cost figures take 60 W for board, drives and fans and a power-supply efficiency of 0.90, both estimates in `bin/power_cost.py`. Measured wall power would replace them. Jim has Tapo P110M smart plugs and Home Assistant on his network (stated 2026-11-25). Open: Jim powers the machine through a plug and gives the orchestrator read access to its readings; `bin/powerlog.py` then logs wall power.
+- OI-11. **Routing and choice of models.** Jim's reading on 2026-11-26: the evidence so far is weak for keeping Qwen3.6-35B-A3B as the fast model in the present structure. In milestone 4 it passed one of three first attempts, each of its passes at three temperatures held wrong behaviours that no check caught, and the large model passed all five of its attempts. To be looked at in depth once the first project's milestones are complete: which model each route serves, the order of the routes, and whether the large model's review of a pass (ROLE-5) becomes a fixed step. Until then the routes stay as they are.
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-26 23:40 PST.
+**Last updated:** 2026-11-26 23:18 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -277,6 +280,7 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Parallel runs | Built; two runs at once, one per model, ran milestones 3 and 4. More than two is not measured (deliverable 6). |
 | Outcome for an interrupted run | Built on 2026-11-25; used on real work in milestone 4, where runs were stopped by hand before a shutdown and recorded as interrupted. |
 | Transcript viewer, power log, cost calculation (`bin/`) | Built; used on real work. |
+| Review by the large model (ROLE-5) | By hand: the orchestrator writes a review task for a passed task and runs it on the `local` route; the supervisor has no step that makes one. Run 12 times as a measurement in milestone 4. |
 | Merge command | Not built. The orchestrator merges with git directly. |
 | Planning loop (PLAN-1 to PLAN-3) | Not built. A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The first project uses a light form by hand: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
 | Issue tracker (PLAN-4) | Not built. Kata is installed and not evaluated. |
@@ -454,6 +458,7 @@ Measured on the first project.
 | --- | --- | --- |
 | Purpose, ROLE-1 to ROLE-4, LIC-1, need for checks and self-detected intervention | Turn 1 | USER |
 | S1, S2, PLAN-5, Windows nongoal, SAFE-7 (merge approval) | Turn 3 | USER |
+| ROLE-5, OI-11 | Jim, 2026-11-26, after milestone 4 of the first project | USER |
 | PLAN-1 to PLAN-3 | Turn 3 question; design approved at plan level in turn 4 | ACCEPTED in gist |
 | PLAN-4 | Turns 3 and 12 (answer 5a) | USER |
 | SAFE-3 | Turn 4 | USER |
@@ -515,3 +520,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 21 | 2026-11-25 | Free-space figures removed; STO-2 and DOC-0 state the rule in their place. Milestone 3 of the first project validated by Jim. OI-10 records the smart plug and Home Assistant. |
 | 22 | 2026-11-25 | The planning requirements are stated as the next phase, built after the first project's milestones 4 to 6 and not during them. The first project is described as a toy example of the system. |
 | 23 | 2026-11-26 | Section 2 records turtle's milestone 4: the fast model at 98,304 tokens, thinking loops by temperature, the local models as reviewers, compaction and repeated reading, and electricity. A.1 brought up to date. No requirement changed. |
+| 24 | 2026-11-26 | ROLE-5 added at Jim's direction: the large model may review what the fast model passed, in addition to the orchestrator's review. OI-11 added: routing and the choice of models are looked at in depth after the first project's milestones. Section 2 records that milestone 4's exit test waits for milestone 5's example world. |
