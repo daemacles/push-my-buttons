@@ -450,3 +450,11 @@ What blocked or slowed a step:
 Workarounds: the scratch script classifies tasks by name, where a recorded purpose would be the direct way.
 
 Nothing else held the work back. No worker ran, so there is nothing to report from transcripts.
+
+## Fast model moved to a 122,880-token context (2026-11-27)
+
+- Why: Jim asked for the point where a worker compacts its conversation to be raised to 80,000 tokens, and for the fast server's context to be raised as that needs.
+- What decides the point. Claude Code 2.1.330 has no setting that raises it directly: by its documentation `CLAUDE_CODE_AUTO_COMPACT_WINDOW` takes 100,000 tokens or more, and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` can only lower the point. What is left is the context a worker is told, `context_tokens` in a project's settings, which the supervisor passes as `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. Told 90,000, workers compacted near 55,000 to 68,000 (milestone 4), which is 22,000 to 35,000 below it; a worker asks for up to 32,000 output tokens. The formula is not documented, so the new value is an estimate from that one observation.
+- Changed: the server runs on `serving/strata-qwen36-4090-120k.json`, the 98,304-token config with `--max-context 122880`; turtle's `fast` route is told 112,000. Expected, not measured: compaction near 77,000 to 90,000 tokens.
+- Measured after the restart: `/v1/models` shows the model loaded with a context of 122,880; `/settings` shows temperature 0.1, top_p 0.95, top_k 20, reasoning effort high; the RTX 4090 holds 23,569 of 24,564 MiB with the desktop running. Command: `.venv/bin/python serve/server.py --engine strata --config <config> --port 8082` from Strata's `terminal` directory.
+- Not measured: the speed of long turns at this size. At 131,072 tokens they fell to 9 to 10 tokens a second in a long conversation, and at 98,304 to 14 to 16. The first task on the route will show both figures; `fast` still has the 4-hour limit of an unmeasured route.

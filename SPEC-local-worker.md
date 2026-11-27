@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 28)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 29)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -71,7 +71,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 
 | Route | Model | Where | Port | Context, tokens | Config |
 | --- | --- | --- | --- | --- | --- |
-| `fast` | Qwen3.6-35B-A3B at 4-bit, id `qwen3.6-35b-a3b-ud-q4_k_xl` | RTX 4090; 23.5 of 24.6 GB with the desktop running | 8082 | 98,304 | `serving/strata-qwen36-4090-96k.json` |
+| `fast` | Qwen3.6-35B-A3B at 4-bit, id `qwen3.6-35b-a3b-ud-q4_k_xl` | RTX 4090; 23.6 of 24.6 GB with the desktop running | 8082 | 122,880 | `serving/strata-qwen36-4090-120k.json` |
 | `local` | Qwen3.8-Flash-Next at 8-bit, id `qwen3.8-flash-next-unsloth-q8_0`, file about 188 GB | both Ada cards plus RAM | 8080 | 131,072 | `serving/strata-q8-ada.json` |
 
 - To start a server, from `/mnt/win_f/llms/Strata/terminal`: `.venv/bin/python serve/server.py --engine strata --config <config> --port <port>`. Do not run `./setup.sh` there: it knows two models and may pick either. The fast model loads in about 1 minute, the large one in 3 to 10.
@@ -251,14 +251,14 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 - OI-5. **Monitors.** They use memory of the RTX 4090, which the fast model fills to 23.5 of 24.6 GB. Moving them to an Ada card would free it and needs Jim. Not pressing while the fast model loads.
 - OI-6. **Cost of Claude workers against the plan.** A headless Claude worker runs on the subscription sign-in. What its runs cost against the plan's usage limits is not measured.
-- OI-7. **Context size of the fast model.** It is slow in long conversations at 131,072 tokens and was not at 65,536. Jim set 98,304 on 2026-11-25 and will adjust it from run to run. Open: the largest size at which long turns stay fast, and whether the route's time limit should follow the size.
+- OI-7. **Context size of the fast model.** It is slow in long conversations at 131,072 tokens and was not at 65,536. Jim set 98,304 on 2026-11-25 and had it raised to 122,880 on 2026-11-27, with workers told 112,000, so that a worker compacts near 80,000 tokens and not near 55,000; no task has run at that size, so neither the point of compaction nor the speed of long turns there is measured. Open: the largest size at which long turns stay fast, and whether the route's time limit should follow the size.
 - OI-8. **Other models and their tuning.** Jim put off tuning Qwen 3.8 Flash-Next and Qwen 3.8 27B on llama.cpp on 2026-11-25. The permutations still to test are in `PERMUTATIONS.md`. Open: whether any of them should replace or join a route.
 - OI-10. **Power of the rest of the machine.** Cost figures take 60 W for board, drives and fans and a power-supply efficiency of 0.90, both estimates in `bin/power_cost.py`. Measured wall power would replace them. Jim has Tapo P110M smart plugs and Home Assistant on his network (stated 2026-11-25). Open: Jim powers the machine through a plug and gives the orchestrator read access to its readings; `bin/powerlog.py` then logs wall power.
 - OI-11. **Routing and choice of models.** Jim's reading on 2026-11-26: the evidence so far is weak for keeping Qwen3.6-35B-A3B as the fast model in the present structure. In milestone 4 it passed one of three first attempts, each of its passes at three temperatures held wrong behaviours that no check caught, and the large model passed all five of its attempts. To be looked at in depth after PLAN-1 to PLAN-5 are built and before the `turtle2` rerun, by Jim's decision of 2026-11-27: which model each route serves, the order of the routes, and whether the large model's review of a pass (ROLE-5) becomes a fixed step. The review is to try the llama.cpp build that Unsloth's model pages use (for example https://unsloth.ai/docs/models/inkling-2-mini#run-inkling-2-mini-in-llama-cpp; as of 2026-11-27) as the runtime, which also bears on Strata's loop recovery that never fired. The figures of the first project are in the block of milestone 6 in `MEASUREMENTS.md`. Until then the routes stay as they are.
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 15:47 PST.
+**Last updated:** 2026-11-27 15:58 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -526,3 +526,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 26 | 2026-11-27 | Corrections of stale facts, at Jim's direction. Section 2: milestones 4 and 5 of the first project are on its `main`, and the project's spec is named as `turtle/SPEC.md`. Section 4: the time limits and attempts per route as `turtle/.lw/project.toml` has them. Appendix A's "Last updated" line. No requirement changed. |
 | 27 | 2026-11-27 | Section 2 states first-pass yield by route from milestone 6's report. Two supervisor changes approved by Jim on 2026-11-27 are recorded in Appendix A: a task file states a purpose that is copied into every attempt record and can be queried, and a recorded defect carries a kind. No requirement changed. |
 | 28 | 2026-11-27 | Jim's decisions after the first project's last milestone. SAFE-7 relaxed: the orchestrator may merge completed integration work to main and reports it; OI-9 is settled and removed. The order of work is PLAN-1 to PLAN-5, then the routing review (OI-11, with a trial of the llama.cpp build Unsloth uses), then `turtle2`. Section 2 names `TURTLE_SPEC.md` again, with `turtle/SPEC.md` as its copy. Appendix A follows SAFE-7. |
+| 29 | 2026-11-27 | The fast model serves a 122,880-token context and its workers are told 112,000, at Jim's direction, to move the point where a worker compacts towards 80,000 tokens. Section 2 and OI-7 updated. No requirement changed. |

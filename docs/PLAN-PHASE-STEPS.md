@@ -1,0 +1,58 @@
+# PLAN-1 to PLAN-5: the steps
+
+**Status:** proposal of 2026-11-27, waiting for Jim's go-ahead (HOW-1). Nothing is built. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
+
+**Order**, set by Jim: PLAN-4, PLAN-1, PLAN-2, PLAN-3, PLAN-5.
+
+**Method.** The present set-up keeps working throughout. Each step adds one thing beside what exists, proves it with a scripted test in `tests/`, and only then takes over from the hand-kept piece it replaces. A step is done when its test passes, the 47 existing tests still pass, the doc gate passes and Appendix A is updated. Nothing is removed in the step that adds its replacement.
+
+## What exists now and what takes its place
+
+| Kept by hand today | Where | Replaced by | In step |
+| --- | --- | --- | --- |
+| Which task is ready, running, passed, waiting | `WORK_QUEUE.md`; the "Wave" column of `MILESTONES.md`; outcome files | Task state behind one interface, in files or in Kata; `lw ready`, `lw queue` | 0, 4b, 4c |
+| Order between tasks | Prose: "a wave starts after the previous one is merged" | `needs` in the task file, enforced by `lw run` | 0 |
+| Requirement IDs | Section numbers of `SPEC.md`, typed into tables | An ID map checked against the spec text | 1a |
+| Milestones and exit criteria | A table in `MILESTONES.md` | `.lw/milestones.toml`, with the table generated from it | 1b |
+| "Every requirement has a task and a test" | Not checked | `lw trace` | 2 |
+| A finding becomes a task or an amendment | The orchestrator's memory and `DECISIONS.md` | `lw triage` | 3 |
+| Gates, rules, limits of a new project | Edited by hand after `lw init` | `lw init --template`, `lw doctor` | 5 |
+
+`MEASUREMENTS.md`, `DECISIONS.md` as prose, the review log and the attempt records stay as they are.
+
+## Steps
+
+**0. The seam.** A module `lw/tracker.py` with the six things the loop needs of task state: add a task, name what it needs, list what is ready, claim, close with evidence, mark as needing review. Its first backend reads what exists: task files and outcome files. A task file may state `needs`, `milestone` and `serves`. `lw ready` lists the tasks whose needs have passed and been reviewed; `lw run` refuses one that is not ready.
+*Test:* three scripted tasks with two dependencies come ready in the right order; a task whose need failed stays hidden. No behaviour changes for a task file without the new entries.
+
+**4a. Evaluate Kata (PLAN-4).** On a throwaway project, with `KATA_HOME` at `/mnt/win_f/llms/kata`, which SAFE-1 and SAFE-3 already allow: the five checks of the old draft, among them that `kata ready` hides a blocked issue and that state survives a supervisor killed in mid-task.
+*Result:* a dated block in `MEASUREMENTS.md` with what held and what did not, and a recommendation.
+
+**4b. Kata as a second backend.** `tracker = "files"` or `"kata"` in `project.toml`. The task file stays the task's definition, fixed in writing with its digest (CHK-1); Kata holds only state. The supervisor claims at the start, closes with the acceptance command as evidence on a pass, and labels the issue for review on a hand-off.
+*Test:* the scenarios of step 0 and the kill of 4a run against both backends from one parametrised test; the Kata half is skipped where Kata is not installed.
+
+**4c. The queue from the tracker.** `lw queue` prints what is in progress, ready and waiting. `WORK_QUEUE.md` keeps a hand-written part for what is not a task.
+*Test:* the printed queue of a scripted project in three states.
+
+**1a. Stable requirement IDs (PLAN-1).** `.lw/requirements.toml` gives each requirement an ID and the words of the spec it stands for. `lw plan check` fails when an ID is used twice or its words are no longer in the spec. The spec file itself is not edited, so a spec that is a copy of someone else's, as `turtle/SPEC.md` is, can be traced as well as one we write.
+**1b. Milestones as data.** `.lw/milestones.toml`: order, exit criteria, the requirement IDs of each. `lw plan check` also fails on a milestone with no exit criterion or an unknown ID, and on a project with no decisions record in git. The table in `MILESTONES.md` is generated between two markers; its prose stays.
+*Test:* a scripted project with each of those faults. *Proof on real work:* the files written for a copy of turtle, with its 14 boxes of section 6 and its six milestones.
+
+**2. Trace (PLAN-2).** `lw trace` for the current milestone: every requirement in it is served by at least one task and named by at least one test file of a task; a gap ends it with a failure, and `lw run` asks for a passing trace. Task files for a later milestone are reported.
+*Test:* a scripted milestone with a requirement no task serves, and one no test names. *Proof:* milestone 5 of the turtle copy traces clean.
+
+**3. Triage (PLAN-3).** `lw triage defect` opens a task linked to the task it was found in. `lw triage amendment` writes a proposed amendment into `DECISIONS.md`; one marked as changing scope puts a note in `.lw/inbox/jim/` and holds back the tasks that serve the requirement until Jim answers. A review that records a defect of the kind `task gap` proposes an amendment by itself.
+*Test:* both paths scripted, with the held-back task staying out of `lw ready`.
+
+**5. One-step set-up (PLAN-5).** `lw init --template rust` writes the settings of Appendix A.6, the rules file and the tracker choice, and records the baseline with its failing tests, as now. `lw doctor` runs every gate once, opens the sandbox and asks the servers, and says what is missing.
+*Test:* `lw init` on a new repository and on one with a failing test, each followed by a clean `lw doctor` and a scripted task that passes.
+
+**Verification of the phase.** Section 6 of the spec gets one line per PLAN requirement, naming the test above. The proof on real work is `turtle2`: set up in one step, traced, tracked in Kata and triaged with these commands.
+
+## Decisions for Jim
+
+1. **Who writes these steps.** Recommended: the orchestrator writes step 0; from 4b on the steps are tasks for the local workers, with this repository set up as a project of its own by `lw init`. It is scenario S2, an existing repository, on real work, and it spends local time in place of the Fable budget. The cost: acceptance tests for each step are still the orchestrator's to write, and a worker changes the program that checks it, so the run uses the supervisor of the last merged commit.
+2. **Kata's database** at `/mnt/win_f/llms/kata` through `KATA_HOME`, not `~/.kata`.
+3. **Task files stay the definition and Kata holds state**, not the other way round.
+4. **Requirement IDs in a map file**, not written into the spec.
+5. **A correction to spec draft 28.** Its section 7 says the PLAN work keeps task state in plain files and that `turtle2` is the evaluation of Kata. With PLAN-4 first, Kata is evaluated in step 4a and `turtle2` is its first real use. To be reworded on your go-ahead.
