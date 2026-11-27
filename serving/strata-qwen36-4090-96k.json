@@ -31,5 +31,6 @@
   "auto",
   "--mtp",
   "2"
- ]
+ ],
+ "reasoning_budget_tokens": 24000
 }

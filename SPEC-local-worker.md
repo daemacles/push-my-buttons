@@ -1,9 +1,9 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 22)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 23)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
 **Status:** Draft: open issues remain (section 8).\
-**Owner:** Jim · **Date:** 2026-11-25\
+**Owner:** Jim · **Date:** 2026-11-26\
 **Distilled from:** LLM learnings --> local coding agent chat, through turn 12 ("Clarifications: workers can and may access the network…"); the Claude doc "Proposal: Claude-orchestrated local coding agent on the T7920" (rev 44). Kept current by the orchestrator since draft 7.
 
 **How to read this spec**
@@ -45,7 +45,7 @@ Scenarios the finished system must serve:
 
 ## 2. Given facts
 
-The state on 2026-11-25. A figure is measured on this machine unless it is marked as stated or as an estimate. This section holds what the rest of the spec relies on. The record behind each figure, with its date and conditions, is `MEASUREMENTS.md`.
+The state on 2026-11-26. A figure is measured on this machine unless it is marked as stated or as an estimate. This section holds what the rest of the spec relies on. The record behind each figure, with its date and conditions, is `MEASUREMENTS.md`.
 
 **Machine**
 - Dell Precision T7920, Kubuntu 26.10. It also dual-boots Windows 11; Windows is out of scope.
@@ -84,23 +84,25 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 
 **First project**
 - The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is a toy: an end-to-end example to exercise this system while it is built. The system is the purpose. Jim has a reference implementation of the same project and will measure this build against it once the system is complete. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
-- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestones 4 to 6 are not started.
-- 18 tasks so far. 15 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
+- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestone 4, hot reload and the error box, is built on its `integration` branch and waits for Jim's exit test and his approval to merge. Milestones 5 and 6 are not started.
+- 24 tasks so far. 21 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
 - Every task names one file that workers must not read. By Jim's choice it is enforced by task text alone, and the project's `hidden` list is empty. The tool inputs of every transcript are searched for the file's name after each milestone; none has named it.
 
 **What the measurements have shown**
 Each finding is small-sample. The conditions are in the block of `MEASUREMENTS.md` named in brackets.
-- **The local models do the routine coding.** Of 67 recorded attempts on the first project 33 passed, 31 of them on locally served models. Milestone 1 needed no Claude worker; milestone 3 used none. [milestones 1 to 3]
-- **Passing every check is not being right.** 10 of the 17 reviewed tasks had at least one defect that no check caught; the orchestrator fixed each before or after merging (`lw reviews`). This is the escaped-defect figure SAFE-7 waits for (OI-9). [milestones 1 to 3]
+- **The local models do the routine coding.** Of 75 recorded attempts at the first project's own tasks 39 passed, 37 of them on locally served models. Milestone 1 needed no Claude worker; milestones 3 and 4 used none. In milestone 4 the large model passed all five of its attempts and the fast model one of three; both of its failures were on a unit test the worker wrote itself and never ran with the whole suite. [milestones 1 to 4]
+- **Passing every check is not being right.** 15 of the 23 merged tasks had at least one defect that no check caught; the orchestrator fixed each before or after merging. `lw reviews` also lists seven measurement runs that were not merged, six of them with such a defect, and so prints 21 of 30. This is the escaped-defect figure SAFE-7 waits for (OI-9). The orchestrator's review is not complete either: of the 14 defects of milestone 4 it found 10, and the large model's review tasks found the other 4 afterwards. [milestones 1 to 4]
+- **The large model finds defects as a reviewer and the fast model does not.** Each reviewed five pieces of passed work from a fresh context, with the task text, the code, the tests and the library reference. Of 18 defects the orchestrator had found in them, the large model reported 13, all 7 wrong behaviours among them, and the fast model reported 1 and no wrong behaviour. The large model also found 4 defects in merged code that the orchestrator had missed, and stated nothing false. One of its reviews takes 29 to 72 minutes. A review task has to say that the code may be clean and when to write the report: without that the large model searched for a defect it supposed was planted, and 2 of 5 reviews ended with no report. [milestone 4]
 - **The orchestrator's own faults cost more attempts than weak models did in milestones 2 and 3:** a stall limit that stopped workers still reading, an acceptance test that was not linted, an acceptance check no correct program could meet, and a task text that left out an existing test. CHK-10 follows from these. [milestones 2 and 3]
 - **Library documentation decides for the fast model.** With built documentation of the project's libraries it passed 2 of 2 benchmark runs on the first attempt; without it, 0 of 4 attempts. The large model passed either way. [reruns]
-- **Sampling.** Milestones 1 and 2 ran at the model cards' temperature of 1.0; everything on layout B since runs at 0.1. The effect was not measured apart from other changes. Removing the fast model's presence penalty showed no gain. [sampling temperature; reruns]
-- **The fast model's speed depends on its context size.** At 65,536 tokens it wrote a 22,000-token turn at 31 tokens/s. At 131,072 it wrote about 93 tokens/s early in a conversation and 9 to 10 once the conversation was long, and failed one task twice at its time limit for that reason. Where between the two sizes the speed falls is not measured, and nothing has run at 98,304 yet. [milestone 3]
-- **Time per passing attempt:** on the fast model 2 to 9 minutes for a module with no library to learn and 13 to 27 minutes for one with; on the large model 15 to 30 minutes. [milestones 1 to 3; reruns]
+- **Sampling.** Milestones 1 and 2 ran at the model cards' temperature of 1.0; everything on layout B since runs at 0.1. The effect was not measured apart from other changes. Removing the fast model's presence penalty showed no gain. In milestone 4 the fast model repeated itself in long thinking turns in 11 of 14 attempts at 0.1, in none of 4 at 1.0, where its three failures ended at the limit of 80 turns instead, and in 1 of 3 at 0.6. The large model did so in none of 25 attempts at 0.1 and 1.0. Strata's loop recovery was switched on for the run at 0.6 and never fired; the cause is not found. On three tasks tried once at each temperature the fast model passed 1, 1 and 2, too few to choose a temperature by. [sampling temperature; reruns; milestone 4]
+- **The fast model's speed depends on its context size.** At 65,536 tokens it wrote a 22,000-token turn at 31 tokens/s. At 131,072 it wrote about 93 tokens/s early in a conversation and 9 to 10 once the conversation was long, and failed one task twice at its time limit for that reason. At 98,304 it wrote long turns at 36 tokens/s in a short conversation and at 14 to 16 once the conversation passed 50,000 tokens. Strata stops the thinking of one reply at 24,000 of the 32,000 output tokens a worker asks for; 25 replies ran to that cap and took 9 to 32 minutes each. A lower cap would not tell a loop from work: thinking that did not repeat itself ran to the cap twice at temperature 1.0 and to 18,700 tokens at 0.1, and the shortest loop was 12,100 tokens. The cap is written into the fast server's config as `reasoning_budget_tokens`, so that it does not depend on what a worker asks for. [milestones 3 and 4]
+- **Workers compact early, and the fast server reads much of its input twice.** On the 98,304-token server the workers compacted their conversations near 55,000 to 68,000 tokens. Of 72 minutes the fast server spent reading prompts, 48 went on prompts read again from the first token: 26 because of compaction, 18.5 on plain continuations for a cause not found. [milestone 4]
+- **Time per passing attempt:** on the fast model 2 to 9 minutes for a module with no library to learn and 13 to 27 minutes for one with; on the large model 15 to 30 minutes. In milestone 4, whose tasks are larger, the fast model's one pass took 81 minutes and the large model's five took 16 to 40. [milestones 1 to 4; reruns]
 - **Other models are slower and are not routes.** GLM 5.3 Flash and DeepSeek V4.1 Flash on layout A, and Qwen 3.8 Flash-Next at 5-bit on the RTX 4090, each passed the two benchmark tasks, in 46 minutes to 2 hours 41 minutes per task. Qwen 3.8 27B did not finish either task in one hour at the highest reasoning effort. `PERMUTATIONS.md` has one row per permutation and the list still to test (OI-8). [two more models on layout A; layout B permutation]
-- **Two workers at once, one on each model, work.** The supervisor showed no fault, and the only wait was one attempt that waited 600 s for the large model. [milestone 3]
+- **Two workers at once, one on each model, work.** The supervisor showed no fault in milestones 3 and 4. An attempt waits while its model is busy: 600 s once in milestone 3, and 24 to 86 minutes three times in milestone 4, where one long attempt and the review tasks held the servers. [milestones 3 and 4]
 - **A build beside the models costs little.** A 96-job Rust build slowed the large model by about 7% with both models loaded. Swap, 8 GB, was full with both models loaded. [`RESULTS-2026-11-22.md`, D2]
-- **Electricity.** At $0.12 per kWh, set by Jim, an attempt cost half a cent to 6 cents on layout B and up to 24 cents on layout A. The cards, processors and memory are measured since 2026-11-25; board, drives and fans are an estimate (OI-10). [two more models on layout A; layout B permutation; milestone 3]
+- **Electricity.** At $0.12 per kWh, set by Jim, an attempt cost half a cent to 11 cents on layout B, 23 cents for one that ran 172 minutes, and up to 24 cents on layout A. Milestone 4 with its reviews, rerun and test used an estimated 25 kWh, $2.99. The cards, processors and memory are measured since 2026-11-25; board, drives and fans are an estimate (OI-10). A smart plug on the machine is installed since 2026-11-26; its power sensors are not enabled yet. [two more models on layout A; layout B permutation; milestones 3 and 4]
 - **Claude workers.** A headless Claude worker runs on Jim's subscription sign-in with no API key. Sonnet was used for one task: 3 runs, 3.9 minutes, 1.38 million input tokens as the worker reported them. What that costs against the plan's limits is not measured (OI-6). [milestone 2; `RESULTS-2026-11-22.md`]
 
 **Not done**
@@ -253,7 +255,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-25 19:12 PST.
+**Last updated:** 2026-11-26 23:40 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -266,14 +268,14 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Model serving | Running: two Strata servers, one per model (section 2). |
 | Worker launcher (`lw/worker.py`) | Built; used on real work. |
 | Sandbox (`lw/sandbox.py`) | Built; used on real work. Hidden paths (SAFE-9) are scripted only. |
-| Supervisor (`lw/supervisor.py`, command `bin/lw`) | Built; 67 attempts on real work. Its failure path has run on real work as far as the orchestrator: retries on one route, moves from the fast model to the large one, two tasks that went on to Sonnet, and one handed to the orchestrator. The `jim` route and its note in the form of DOC-3 are scripted only. |
+| Supervisor (`lw/supervisor.py`, command `bin/lw`) | Built; 118 attempts on real work, 43 of them the review tasks, the rerun and the test of milestone 4. Its failure path has run on real work as far as the orchestrator: retries on one route, moves from the fast model to the large one, two tasks that went on to Sonnet, and one handed to the orchestrator. The `jim` route and its note in the form of DOC-3 are scripted only. |
 | Attempt records and routing (`lw/records.py`) | Built; used on real work, including one route skipped for low yield. |
-| Review command (`lw review`, `lw reviews`) | Built; 17 reviews recorded. Reviewing an earlier run's attempt and reviewing a takeover are scripted only. |
+| Review command (`lw review`, `lw reviews`) | Built; 30 reviews recorded, seven of them of measurement runs that were not merged, and three recorded again when a later review found more defects. Reviewing an earlier run's attempt and reviewing a takeover are scripted only. |
 | Project-wide gates, rules file, tool directories, fixed base commit, per-route limits, server settings checked per attempt | Built; used on real work. |
 | Stall rule that counts reading, hung-worker limit, retry after a gate-only failure | Built; the stall rule has run on real work, the other two are scripted only. |
 | Library documentation for workers (`lw reference`, `lw/apidoc.py`) | Built; used on real work since the reruns of 2026-11-23. |
-| Parallel runs | Built; two runs at once, one per model, ran milestone 3. More than two is not measured (deliverable 6). |
-| Outcome for an interrupted run | Built on 2026-11-25; scripted only. |
+| Parallel runs | Built; two runs at once, one per model, ran milestones 3 and 4. More than two is not measured (deliverable 6). |
+| Outcome for an interrupted run | Built on 2026-11-25; used on real work in milestone 4, where runs were stopped by hand before a shutdown and recorded as interrupted. |
 | Transcript viewer, power log, cost calculation (`bin/`) | Built; used on real work. |
 | Merge command | Not built. The orchestrator merges with git directly. |
 | Planning loop (PLAN-1 to PLAN-3) | Not built. A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The first project uses a light form by hand: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
@@ -512,3 +514,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 20 | 2026-11-25 | Restructured at Jim's request. Section 2 states the present facts and the findings; the dated measurement blocks moved unchanged to `MEASUREMENTS.md`. Section 8 lists only open issues: OI-1 to OI-4 folded into section 2, OI-7 to OI-10 added. Section 4 states the choices made. Section 7 gives each deliverable's state. A.1 rewritten against the present state. DOC-0 and CHK-10 added with their verification. The supervisor writes an outcome when a run is interrupted. The fast model serves a 98,304-token context. |
 | 21 | 2026-11-25 | Free-space figures removed; STO-2 and DOC-0 state the rule in their place. Milestone 3 of the first project validated by Jim. OI-10 records the smart plug and Home Assistant. |
 | 22 | 2026-11-25 | The planning requirements are stated as the next phase, built after the first project's milestones 4 to 6 and not during them. The first project is described as a toy example of the system. |
+| 23 | 2026-11-26 | Section 2 records turtle's milestone 4: the fast model at 98,304 tokens, thinking loops by temperature, the local models as reviewers, compaction and repeated reading, and electricity. A.1 brought up to date. No requirement changed. |
