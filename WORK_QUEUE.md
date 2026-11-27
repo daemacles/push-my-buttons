@@ -2,19 +2,17 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 15:11 PST
+Last updated: 2026-11-27 15:13 PST
 
 ## In progress
 
-- Milestone 6 of turtle: the report is the last block of `MEASUREMENTS.md`. No worker is running.
+- Nothing is running. Turtle's six milestones are on its `main` at `54515dc`; milestone 6's report is the last block of `MEASUREMENTS.md`.
 
 ## Queued, in this order
 
 
 ## Waiting or blocked
 
-- Jim's run of `turtle/SPEC.md` section 6: turtle's `main` and `integration` are level at `0d52690` since 14:56. What his test found, if anything, is still to go into the report block of `MEASUREMENTS.md`.
-- Jim to say: do the two lines his commit `0d52690` changed in turtle's `world.lua` stay, and may `turtle/MILESTONES.md` get its outcome line for milestone 6?
 - `HANDOFF.md` names `TURTLE_SPEC.md`; it is to name `turtle/SPEC.md` at its next rewrite (approved 2026-11-27).
 - Jim to decide from the report: OI-9 and the questions for OI-11.
 - The `turtle2` rerun with Kata: after the routing review; needs Jim's ruling on a write path for Kata's database.

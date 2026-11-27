@@ -406,7 +406,7 @@ Shown apart, not part of the figures above:
 - Wrong behaviours and wrong interfaces in merged code: 14 in milestones 1 to 4, one of them a gap in the task text, and 3 in milestone 5, of which Jim's reading leaves 2 charged. `docs/TESTING.md` section 3 lists each. They are not counted by route here: before milestone 5 a recorded defect carries no kind, and sorting 44 texts by hand would be the orchestrator's judgement, not a measurement.
 - The seven measurement runs of milestone 4 that were not merged had 32 defects, six of the seven runs at least one.
 - Who found them, as far as it was measured: in milestone 4 the orchestrator found 10 of the 14 and the large model's review tasks the other 4. In milestone 5 the large model reported 6 of the orchestrator's 8 defects in the fast model's two passes and neither of the two wrong behaviours. The fast model as a reviewer reported 1 of 18.
-- Jim ran all of section 6 by hand on 2026-11-27 and ticked its 14 boxes in turtle's commit `0d52690`, "M6 exit test passed", which is on turtle's `main`. He reported no defect to the orchestrator. On that commit `cargo test --locked` passes 378 tests with no warning and the gate exits 0. The commit also changes two lines of `world.lua`, the sea level and a `print` when a gem is taken; whether they are meant to stay is asked of Jim.
+- Jim ran all of section 6 by hand on 2026-11-27 and ticked its 14 boxes in turtle's commit `0522477`, "M6 exit test passed". He reported no defect to the orchestrator. Turtle's `main` and `integration` are level at `54515dc`, which adds the milestone's outcome to `MILESTONES.md`; there `cargo test --locked` passes 378 tests with no warning and the gate exits 0.
 
 ### The off-limits file
 
