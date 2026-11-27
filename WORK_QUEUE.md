@@ -2,15 +2,14 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 14:12 PST
+Last updated: 2026-11-27 14:22 PST
 
 ## In progress
 
-- Nothing is running. Milestones 4 and 5 of turtle are on its `main` since 2026-11-27. `HANDOFF.md` is rewritten for a new chat.
+- Milestone 6 of turtle, acceptance and measurements: the plan is with Jim; nothing starts before his go-ahead. No worker is running.
 
 ## Queued, in this order
 
-- Milestone 6 of turtle, acceptance and measurements: a new chat starts it with a plan for Jim.
 - Spec section 2: say that milestones 4 and 5 are on turtle's `main`; show Jim the diff first.
 
 ## Waiting or blocked

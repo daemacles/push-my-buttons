@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 25)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 26)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -45,7 +45,7 @@ Scenarios the finished system must serve:
 
 ## 2. Given facts
 
-The state on 2026-11-26. A figure is measured on this machine unless it is marked as stated or as an estimate. This section holds what the rest of the spec relies on. The record behind each figure, with its date and conditions, is `MEASUREMENTS.md`.
+The state on 2026-11-27. A figure is measured on this machine unless it is marked as stated or as an estimate. This section holds what the rest of the spec relies on. The record behind each figure, with its date and conditions, is `MEASUREMENTS.md`.
 
 **Machine**
 - Dell Precision T7920, Kubuntu 26.10. It also dual-boots Windows 11; Windows is out of scope.
@@ -83,8 +83,8 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 - The monitors use memory of the RTX 4090 (OI-5).
 
 **First project**
-- The terminal grid-world engine specified in `TURTLE_SPEC.md`, chosen by Jim on 2026-11-22. It is a toy: an end-to-end example to exercise this system while it is built. The system is the purpose. Jim has a reference implementation of the same project and will measure this build against it once the system is complete. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
-- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestone 4, hot reload and the error box, and milestone 5, the sample worlds `examples/life.lua` and `world.lua`, are built on its `integration` branch. Jim's exit tests of both are open, and the branch merges on his approval. Milestone 6 is not started.
+- The terminal grid-world engine specified in `turtle/SPEC.md`, chosen by Jim on 2026-11-22. It is a toy: an end-to-end example to exercise this system while it is built. The system is the purpose. Jim has a reference implementation of the same project and will measure this build against it once the system is complete. It is in `turtle/`, a git repository of its own that the outer `.gitignore` excludes. Its plan is `turtle/MILESTONES.md`, six milestones.
+- Milestones 1 to 3 are on its `main`. Jim validated milestone 3, the interactive terminal mode, by playing `examples/simple_room.lua`, and approved its merge on 2026-11-25. Milestone 4, hot reload and the error box, and milestone 5, the sample worlds `examples/life.lua` and `world.lua`, are on its `main` too: Jim approved their merge on 2026-11-27, and `integration` is level with it. His hand tests of both are part of milestone 6, acceptance and measurements, where he runs all of section 6 of `turtle/SPEC.md`.
 - 27 tasks so far. 24 passed on a local route, 1 on Sonnet, and 2 were finished by the orchestrator from the large model's last attempt.
 - Every task names one file that workers must not read. By Jim's choice it is enforced by task text alone, and the project's `hidden` list is empty. The tool inputs of every transcript are searched for the file's name after each milestone; none has named it.
 
@@ -189,9 +189,9 @@ These are yours to choose and to change. State a change and its reason to Jim, a
 | --- | --- | --- |
 | The supervisor's language, structure and file formats | Python; TOML for task files and project settings; JSON for outcomes and records | A.2, A.4 |
 | How a task is isolated | A git worktree per attempt, inside a bubblewrap sandbox | A.4 |
-| What bounds a run and what counts as no progress | 80 turns, 30 minutes (40 on the fast route, 45 on the large one), 800 changed lines; stopped after 15 turns without progress, the same tool call three times, or 600 s without output. A turn makes progress when the working copy changed or the worker made a tool call it had not made before. | `[bounds]` in `.lw/project.toml`; A.4 |
+| What bounds a run and what counts as no progress | 80 turns, 30 minutes unless the route states its own limit (4 hours on `fast`, which still has the limits of a route with no task result; 60 minutes on `local`; 2 hours on `local-review`), 800 changed lines; stopped after 15 turns without progress, the same tool call three times, 600 s without output, or thinking that reaches the server's cap in two replies in a row. A turn makes progress when the working copy changed or the worker made a tool call it had not made before. | `[bounds]` in `.lw/project.toml`; A.4 |
 | Limits for a route with no task result yet | 4 hours, 1 hour without output, 1 attempt; tightened after its first result. Jim approved this on 2026-11-25. | A.4 |
-| The escalation order | `fast`, `local`, `sonnet`, the orchestrator, Jim; 2 attempts per route; one more for an attempt that failed only a project-wide gate | `routes` and `[routing]` in `.lw/project.toml`; A.4 |
+| The escalation order | `fast`, `local`, `sonnet`, the orchestrator, Jim; 2 attempts per route unless the route states its own number (1 on `fast` and on `local-review`); one more for an attempt that failed only a project-wide gate | `routes` and `[routing]` in `.lw/project.toml`; A.4 |
 | Routing thresholds | A route is skipped for a kind of task when its first-pass yield over its last 10 tasks of that kind is below 50%. One passed task in five is reviewed closely. | `[routing]` in `.lw/project.toml` |
 | How tasks are grouped into kinds | The orchestrator names a kind in each task file, by what the task needs: for example `rust-pure-module`, `rust-lua-module`, `rust-terminal` | The task files |
 | Which tools a worker is allowed | Read, Edit, Write, Grep, Glob, Bash | `allowed_tools` in `.lw/project.toml` |
@@ -258,7 +258,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-26 23:18 PST.
+**Last updated:** 2026-11-27 14:29 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -522,3 +522,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 23 | 2026-11-26 | Section 2 records turtle's milestone 4: the fast model at 98,304 tokens, thinking loops by temperature, the local models as reviewers, compaction and repeated reading, and electricity. A.1 brought up to date. No requirement changed. |
 | 24 | 2026-11-26 | ROLE-5 added at Jim's direction: the large model may review what the fast model passed, in addition to the orchestrator's review. OI-11 added: routing and the choice of models are looked at in depth after the first project's milestones. Section 2 records that milestone 4's exit test waits for milestone 5's example world. |
 | 25 | 2026-11-27 | Section 2 and A.1 record turtle's milestone 5: three tasks, the wrong-solution check and what passed it, the large model's two reviews under ROLE-5, the cap on thinking against a looping worker, and electricity. Two supervisor changes approved by Jim on 2026-11-27 are recorded in Appendix A: a worker is stopped when its thinking reaches the server's cap in two replies in a row, and a stopped attempt keeps its token counts. No requirement changed. |
+| 26 | 2026-11-27 | Corrections of stale facts, at Jim's direction. Section 2: milestones 4 and 5 of the first project are on its `main`, and the project's spec is named as `turtle/SPEC.md`. Section 4: the time limits and attempts per route as `turtle/.lw/project.toml` has them. Appendix A's "Last updated" line. No requirement changed. |
