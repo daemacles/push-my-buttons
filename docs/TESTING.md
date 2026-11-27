@@ -118,6 +118,18 @@ Two tests were added: the map laid over itself and over another seed's map at ev
 
 Before the second task of the world ran, I built a reference for it on the merged map and not on my own. One of its tests failed there: it expected no crab in a world that is all sea, which holds on my map and not on the worker's, where the highest ground is still shoal. The task does not ask for it. That test would have failed a correct solution.
 
+### 3.7 Milestone 5, t27-world-play: a variant caught by the wrong test
+
+Task: the crates, gems and crabs of `world.lua`. The fast model was stopped for repeating one call; the large model passed at its second attempt. The tests were fifteen, checked first on a reference built on the merged map, with a wrong-solution check of 76 variants. One wrong behaviour passed.
+
+| Defect | Why my tests passed it | What my reasoning missed |
+| --- | --- | --- |
+| A crab steps onto another crab. The worker's turn of the crabs listed the tiles held by crates and gems and left out the crabs' own. With twelve crabs that all see the hero, two stood on one tile in 19 of 30 worlds. | One test counts the tiles against the things after every step, on five seeds, with the four crabs of the default world wandering over a square of 61 by 61 tiles. Four such crabs hardly ever come beside each other in 150 steps. | Two things. The first is item 9 again: the check was there and its sample never made the condition. I had written tests that crowd twelve crabs together for two other rules and did not ask the tile count of them. The second is new. The task says a tile is free when it holds "no crate, no gem and no other crab". My check had two variants for that sentence, "crabs step onto anything" and "crabs step onto gems and crates", and both were caught. I read "caught" and went on. Both were caught by the test of the start, not by a test of the crabs' turn: my reference uses one function for the tiles a crab may start on and the tiles it may step onto, so breaking it broke the start. A worker who writes two functions, as this one did, has a turn that no variant ever tested. And the third variant of the three, a crab onto a crab alone, I did not write. |
+
+One test was added: twelve crabs that all see the hero, at two sea levels and ten seeds, with the tiles counted after every step, and a count of the worlds in which crabs stood side by side, so that the test cannot pass for want of a meeting. The worker's file fails it at the fourth step. The missing variant was added to the list; the new test catches all three.
+
+At review I played the corrected world and my reference with random moves, 24,048 steps each over 24 worlds with ten crabs, thirty crates and twenty gems, and checked the task's rules after every step. Both kept them. I compared the numbers of things placed over 504 worlds of seven sea levels: equal in 503, and the one difference is a matter of which tiles the random gems took.
+
 ## 4. What the leaks have in common
 
 1. **The tests were proven against one implementation, mine.** Steps 4 and 5 show that a correct solution passes. Nothing showed that a wrong one fails. CHK-10 asked for the first after milestone 3 and I stopped there.
@@ -130,10 +142,11 @@ Before the second task of the world ran, I built a reference for it on the merge
 
 The large model, reviewing the fast model's error box, found all six wrong behaviours by a method I had not used: it wrote its own reference and compared the two on 500,000 random calls.
 
-Milestone 5 added two more:
+Milestone 5 added three more:
 
 8. **Variants that break a rule, and none that weaken the design.** The wrong-solution check of section 5 broke each stated rule once. A solution can keep every stated rule and still be poor in a part the task leaves to the worker, as a hash that does not mix. The check needs variants of that kind too: for each part the task leaves open, the cheapest thing a worker might write.
-9. **A sample taken for the whole.** Five seeds, one field, one seed for the counts. Where the task states a rule for any input, the test should take enough inputs that a regular fault cannot fall between them, or take them at random from a wide range.
+9. **A sample taken for the whole.** Five seeds, one field, one seed for the counts. Where the task states a rule for any input, the test should take enough inputs that a regular fault cannot fall between them, or take them at random from a wide range. In t27 the sample was of states and not of inputs: four crabs that never met.
+10. **A variant caught by a test of something else.** The wrong-solution check reported which tests failed and I counted only that one did. A break in a function my reference shares between two points of the task was caught at one point and proved nothing about the other.
 
 ## 5. What changes from milestone 5
 
@@ -148,5 +161,6 @@ These are within my own latitude, since the tests are mine. None is measured yet
 7. **The interface checked both ways.** A test that uses every derive the task gives, and at review a listing of the file's public items against the task's block.
 8. **The large model reviews what the fast model passes** (ROLE-5), before my own review.
 9. **Since t26: variants that weaken the design**, as item 8 of section 4 says, and **the reference for a later task is built on the merged code**, not on my own earlier reference, before the task runs.
+10. **Since t27: each variant is read with the test that caught it.** A variant counts for a point of the task only when a test of that point fails. A sentence of the task that joins several conditions gets one variant for each. A rule about things meeting is tested in a world built to make them meet, and the test counts the meetings.
 
 Comments stay with review. No test will find an untrue one.

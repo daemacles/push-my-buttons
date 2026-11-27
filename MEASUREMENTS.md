@@ -285,3 +285,51 @@ The fast model on the same three tasks at each temperature, one attempt each exc
 
 - Electricity: the 48 attempts that ran on a server took 37.1 hours of attempt time and an estimated 24.9 kWh at the wall, $2.99 at $0.12 per kWh. The milestone's own 8 attempts were $0.42 of it, the 28 review attempts $1.69, the 9 attempts of the rerun $0.56 and the 3 of the 0.6 test $0.32. The dearest attempt was t19-watch-t06 at $0.23. Attempts that overlapped each carry the other's share, so the sum overstates. The smart plug is installed since 2026-11-26 and its power sensors are not enabled yet.
 - No tool call in any of the 47 recorded transcripts of these tasks names the off-limits file, the orchestrator's reference build or its review notes. No Claude route was used.
+
+## First project, milestone 5: the sample worlds (2026-11-26 and 2026-11-27)
+
+Three tasks, one after the other, on the layout and settings of milestone 4: the fast model at 98,304 tokens on the RTX 4090, the large model on both Adas, both at temperature 0.1, every attempt with the library reference. Two things were new. Before each task ran, the orchestrator broke its own reference solution one way at a time and counted the breaks the acceptance tests caught (`docs/TESTING.md` section 5). After the fast model passed, the large model reviewed the work from a fresh context (ROLE-5), and the orchestrator wrote its own review before reading that one. Thinking loops are counted as in milestone 4. Output tokens are not recorded for an attempt that was stopped.
+
+### The milestone's own attempts
+
+| Task | Attempt | Route | Result | Minutes | Turns | Output tokens | Thinking loops | Cost estimate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| t25-life | 1 | fast | passed | 4.9 | 24 | 7,590 | 0 | $0.005 |
+| t26-world-terrain | 1 | fast | passed | 39.4 | 30 | 35,960 | 1 | $0.050 |
+| t27-world-play | 1 | fast | stopped: the same call three times | 115.4 | 16 | | 4 | $0.154 |
+| t27-world-play | 2 | large | stopped at the 45-minute limit with nothing written | 45.0 | 44 | | 0 | $0.049 |
+| t27-world-play | 3 | large | passed | 44.6 | 30 | 42,800 | 0 | $0.047 |
+
+- The fast model passed two of three tasks at the first attempt. Its work on t26 had three wrong behaviours that every test passed.
+- t27, fast model: it wrote the file twice, and it thought four times to the cap of 24,000 thinking tokens or near it, 10 to 22 minutes each, with 85 to 97% of the sentences repeated. It came out of the last three with the same call, reading the same 80 lines of the test file, and the supervisor stopped it at the third. The cap ended each loop and did not end the looping: 71 of the 115 minutes went to the four blocks. Its world failed 9 of the 15 tests.
+- t27, large model: the first attempt built a model of the map and of the tests in Python and had not begun `world.lua` when the limit came. The second read, probed the engine, wrote the whole file once and passed every test at the first run, 26 seconds inside the limit.
+- Review (CHK-7): 11 defects in the three tasks, all fixed on turtle's `integration` branch: four wrong behaviours, five untrue comments and two pieces of unused code. Two are in t25, eight in t26 and one in t27. All four wrong behaviours had passed every supplied test.
+
+### The wrong-solution check
+
+| Task | Variants | Caught before the task ran | Wrong behaviours that still passed |
+| --- | --- | --- | --- |
+| t25-life | 27 | 27 | 0 |
+| t26-world-terrain | 74 | 74 | 3 |
+| t27-world-play | 76 | 67 on the merged map, 76 on the orchestrator's own | 1 |
+
+- t27's count on the merged map: of the nine that survived, seven change a part of the orchestrator's map that the merged world does not have, one was closed with a new test before the task ran (crabs that enter the camp), and one stays open: a hash that mixes the seed in last makes seeds six apart the same map moved by 42 tiles, and the test tries moves up to 24.
+- The check did not prevent the four leaks. Its variants each broke one stated rule in the orchestrator's own design. The three of t26 were in a part the task leaves to the worker, a hash that does not mix. The one of t27, two crabs on one tile, had two variants that were caught by a test of another point. `docs/TESTING.md` sections 3.6 and 3.7 give the reasoning. Three tests were added and one was widened.
+
+### The large model as reviewer of the fast model's passes (ROLE-5)
+
+| Code reviewed | Run | Result | Minutes | Turns | Output tokens | Found | Added and true | False statements | Cost estimate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| t25-life | rz25-local | report | 23.5 | 36 | 25,938 | 1 of 1 | 1 | 0 | $0.026 |
+| t26-world-terrain | rz26-local, attempts 1 and 2 | no report, both stopped at 45 minutes | 45.0 and 45.0 | 45 and 29 | | | | | $0.095 |
+| t26-world-terrain | rz26-local-review | report | 60.6 | 57 | 51,618 | 6 of 8 | 2 | 0 | $0.078 |
+
+- "Found" is the share of the orchestrator's defects the review reported. On t26 it missed two of the three wrong behaviours: it compared seeds 1 to 8 where the seeds that collide are 13 apart, and it measured the stone and judged the task met. It added the waves that stood on every other tile of deep water, which the orchestrator had missed, and a call that does nothing, which the orchestrator had seen and not charged.
+- The two runs with no report were the orchestrator's error: a review task was run on the coding route, whose limit is 45 minutes. A route `local-review` with a two-hour limit now exists in turtle's settings, and review tasks are generated for it.
+- t27 had no such review: the pass was the large model's own.
+
+### Electricity and records
+
+- Electricity: the 9 attempts took 7.06 hours of attempt time and an estimated 4.20 kWh at the wall, $0.50 at $0.12 per kWh. The milestone's own 5 attempts were $0.30 of it and the 4 review attempts $0.20. The dearest attempt was the fast model's stopped one on t27 at $0.154. Attempts that overlapped each carry the other's share, so the sum overstates. The smart plug's power sensors are not enabled yet.
+- No tool call in any of the 9 recorded transcripts of these tasks, 335 calls in all, names the off-limits file, the orchestrator's reference solutions or its review notes. No Claude route was used.
+- Found beside the tasks: a key typed just after a change of the terminal's size stayed unread until the next key. The cause is in the input reader crossterm uses by default; turtle now builds crossterm with its other reader, and `tests/pty_check.py` has a check for it.
