@@ -2,18 +2,19 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 00:15 PST
+Last updated: 2026-11-27 01:05 PST
 
 ## In progress
 
-- Milestone 5 of turtle, task t26-world-terrain (`world.lua`: land, sea, hero): running on the fast model since 00:14.
-- The large server is idle at temperature 0.1.
+- Milestone 5 of turtle, task t26-world-terrain (`world.lua`: land, sea, hero): the fast model passed it at its first attempt in 39 minutes. The large model's review (rz26-local, ROLE-5) is running since 00:55.
+- My own review of t26 is written: three wrong behaviours that every test passed (the map repeats in a lattice, another seed is the same map moved, stone lies in dotted lines), two pieces of unused code and three untrue comments. A corrected `world.lua` and a new test for repetition are ready in `runs/m5-scratch/`; they go to `integration` when the large model's review is in and scored.
 
 ## Queued, in this order
 
-- Review of t26 by the large model as a review task (ROLE-5) if the fast model passes it; then my own review and the merge to `integration`.
-- Task t27-world-play (`world.lua`: crates, gems, crabs): task and tests are written and committed; it starts when t26 is merged, fast model first.
-- Add the life world and the archipelago to `tests/pty_check.py`: pan, toggle, pause and step in the first, a push and a reload of a constant in the second.
+- Merge t26 with the corrections; record the review with what the large model reported.
+- Task t27-world-play (`world.lua`: crates, gems, crabs): task and tests are committed; it starts when t26 is merged, fast model first, then the large model's review of it.
+- Add `tests/pty_worlds.py` and its Rust test to turtle: both worlds played in a pseudo-terminal. Written and passing on my reference worlds; it needs the finished `world.lua`.
+- Add the t26 leak to `docs/TESTING.md`.
 - Milestone 5 report: a dated block in `MEASUREMENTS.md`, the facts of spec section 2 and Appendix A.1, the search of the transcripts' tool inputs for the off-limits file, the report on working conditions, and the exact commands for Jim's exit test.
 
 ## Waiting or blocked
