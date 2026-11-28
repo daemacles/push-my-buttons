@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 36)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 37)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -109,7 +109,7 @@ Each finding is small-sample. The conditions are in the block of `MEASUREMENTS.m
 **Not done**
 - The concurrency sweep of deliverable 6 beyond two workers.
 - No real task has reached the `jim` route, and no real project has used hidden paths (SAFE-9); both are covered by scripted tests only.
-- The planning loop and the issue tracker (PLAN-1 to PLAN-5).
+- The planning loop and the issue tracker (PLAN-1 to PLAN-5) on real work: they are built and scripted, and no project has used them.
 
 ## 3. Requirements
 
@@ -175,8 +175,8 @@ These state outcomes. The mechanisms are yours to choose (section 4).
 
   You MUST NOT make such a change yourself. When there is nothing to list, the report MUST say so. The same applies to what workers ran into, as far as their transcripts and failed checks show it.
 
-### Next phase: planning and tracking (do not build yet)
-PLAN-1 to PLAN-5 are the next phase of the system and complete it. They were held back until milestones 4 to 6 of the first project were done, which they are since 2026-11-27, so the heading's "do not build yet" now means: not before Jim has approved a plan for them (HOW-1). Until they are built the orchestrator does this work by hand (A.1). They are built by Claude alone, by Jim's decision of 2026-11-27: the orchestrator plans and reviews each step and gives the coding to a Sonnet subagent of its own session, and no local worker is used on this repository. ROLE-2 does not apply to this work. The reason is measured: a worker's sandbox cannot start a sandbox, so most of the supervisor's tests fail inside it. Local workers are used again when the first project is rebuilt as `test-projects/turtle-2`.
+### Planning and tracking
+PLAN-1 to PLAN-5 complete the system. They are built since 2026-11-27 and proved by scripted tests; their use on real work begins with `test-projects/turtle-2` (A.1). They were held back until milestones 4 to 6 of the first project were done, which they are since 2026-11-27, so the heading's "do not build yet" now means: not before Jim has approved a plan for them (HOW-1). Until they are built the orchestrator does this work by hand (A.1). They are built by Claude alone, by Jim's decision of 2026-11-27: the orchestrator plans and reviews each step and gives the coding to a Sonnet subagent of its own session, and no local worker is used on this repository. ROLE-2 does not apply to this work. The reason is measured: a worker's sandbox cannot start a sandbox, so most of the supervisor's tests fail inside it. Local workers are used again when the first project is rebuilt as `test-projects/turtle-2`.
 - PLAN-1. Each project keeps in git: a spec with stable requirement IDs, an ordered list of milestones with exit criteria, and a record of design decisions.
 - PLAN-2. Only the current milestone is decomposed into tasks, with dependencies between them, and every requirement in it traces to a task and a test.
 - PLAN-3. Something unanticipated found in testing becomes a new task if it is a defect, or a proposed spec amendment if the spec has a gap or conflict. Amendments that change scope wait for Jim.
@@ -227,6 +227,12 @@ These are yours to choose and to change. State a change and its reason to Jim, a
 - ROLE-5: a task that the large model reviewed has the orchestrator's verdict recorded with `lw review`, and its note says which of the recorded defects the large model's review reported.
 - META-1: each milestone report has a section on working conditions with the three lists, or the statement that there was nothing to list.
 - DOC-0: section 8 holds no settled issue, and section 2 holds no figure without a record in `MEASUREMENTS.md` or a results file.
+- PLAN-1: `lw plan check` reports each fault of a plan, one scenario per fault in `tests/test_plan.py`, and passes a sound plan that is kept in git.
+- PLAN-2: `lw trace` reports a requirement of the current milestone without a task or without a test, and `lw run` refuses a task of a milestone that does not trace (`tests/test_trace.py`).
+- PLAN-3: a defect becomes a draft task and a gap a proposed amendment; an amendment of scope holds its tasks back until it is answered (`tests/test_triage.py`).
+- PLAN-4: with the Kata tracker the tasks Kata offers as ready are the tasks the files give as ready, at every stage of a chain of three and after its daemon is killed (`tests/test_tracker_kata.py`).
+- PLAN-5: one `lw sync --template NAME` on a new repository, then `lw doctor` with no `missing:` line, then a task that passes; a second `lw sync` after a change of the system's template changes the template copies and not the project's own settings (`tests/test_setup.py`, `tests/test_doctor.py`). The run of a task on a repository set up this way is still to be shown on real work.
+- PLAN-1 to PLAN-5 together: the first project rebuilt as `test-projects/turtle-2` with these commands, which has not been done.
 - DOC-4: each command the README gives runs as written on the first project, and what it prints is what the README says.
 - DOC-1 to DOC-3: a reader with only the spec can name the part responsible for a given failed check. A forced escalation to Jim produces a note with the four items of DOC-3.
 
@@ -260,7 +266,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 21:46 PST.
+**Last updated:** 2026-11-27 22:01 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -287,8 +293,8 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Merge command | Not built. The orchestrator merges with git directly. |
 | Plan files (PLAN-1; `lw/plan.py`, `lw plan check`, `lw plan render`) | Built on 2026-11-27 (steps 1a and 1b), scripted only: requirement IDs in `.lw/requirements.toml` checked against the words of the spec, milestones in `.lw/milestones.toml` with states, exit criteria and requirement IDs, a generated milestone table, and a check that the plan is kept in git. No real project has these files yet. `lw queue --write` (step 4c) writes the queue into a marked region of a file. |
 | Trace and triage (PLAN-2, PLAN-3; `lw/trace.py`, `lw/triage.py`) | Built on 2026-11-27 (steps 2 and 3), scripted only. `lw trace` reports a requirement of a milestone that no task serves or no test names, and `lw run` refuses a task whose milestone does not trace. `lw triage` turns a finding into a draft task or a proposed amendment; an amendment that changes scope writes a note for Jim and holds back the tasks of its requirements until he answers. No real project has used either. Earlier text of this row: A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The first project uses a light form by hand: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
-| Issue tracker (PLAN-4) | Built on 2026-11-27 (step 4b), scripted only: with `tracker = "kata"` in a project's settings, `lw sync` keeps one Kata ticket per task in line with the task and outcome files, `lw ready` answers from Kata, and a run claims and labels its ticket. Tested against a real Kata in `tests/test_tracker_kata.py`; no real project uses it yet. |
-| One-step project set-up (PLAN-5) | Partly: `lw init` writes starting settings and records the baseline; gates, rules and limits are then edited by hand. |
+| Issue tracker (PLAN-4) | Built on 2026-11-27 (step 4b), scripted only: with `tracker = "kata"` in a project's settings, `lw tickets` keeps one Kata ticket per task in line with the task and outcome files, `lw ready` answers from Kata, and a run claims and labels its ticket. Tested against a real Kata in `tests/test_tracker_kata.py`; no real project uses it yet. |
+| One-step project set-up (PLAN-5; `lw/setup.py`, `lw/doctor.py`, `lw/templates/`) | Built on 2026-11-27 (step 5), scripted, and run by hand on a throwaway Python project and on this repository. `lw sync --template NAME` sets a directory up from one of the system's templates and records the baseline; `lw sync` later brings the project's template copies up to date and never changes the project's own `project.toml`. `lw doctor` says whether a project is ready for a worker. No project outside this repository has been set up and run with a worker; the Rust and generic templates have not been used in a run. |
 
 ### A.2 The parts
 
@@ -307,6 +313,7 @@ Paths are relative to `~/programming/push-my-buttons` unless they start with `.l
 | **Plan** | Reads a project's requirements and milestones files and reports every fault in them: an ID used twice, words that are no longer in the spec, a milestone without an exit criterion, states out of order, a plan file git does not track, a stale milestone table. It never edits the spec. | `lw/plan.py`; `README.md` for the commands |
 | **Trace** | Says whether every requirement of a milestone has a task that serves it and a test that names it. | `lw/trace.py` |
 | **Triage** | Turns a finding into a draft task, or into a proposed amendment kept in `.lw/amendments.toml` and the decisions file, and holds tasks back while an amendment of scope waits for Jim. | `lw/triage.py`; `.lw/inbox/jim/` |
+| **Set-up** | Copies the system's templates into a project and records its baseline; run again, it carries refinements of the system into the project. The examination says, check by check, whether a project is ready for a worker. | `lw/setup.py`; `lw/doctor.py`; `lw/templates/`; `README.md` |
 | **Records** | One line per attempt, and the yield figures computed from them that decide routing. | `lw/records.py`; `.lw/records/attempts.jsonl`; `lw status` and `lw query` |
 | **Viewer** | `bin/lw_follow.py` prints a worker's thinking, tool calls and results as they are written, for the task named with `--task` or chosen from a prompt when several workers run. Each section starts with the time, the turn number, the prompt size and the last turn's writing speed. It only reads. | `bin/lw_follow.py` |
 | **Power log and cost** | `bin/powerlog.py` samples the power of the cards, the processors and the memory while a measurement runs. `bin/power_cost.py` matches the samples to attempt records and prints energy and cost per attempt. | `bin/powerlog.py`; `bin/power_cost.py`; `runs/power/` |
@@ -367,12 +374,12 @@ flowchart TD
 
 **What it is given**
 
-- Project settings in `.lw/project.toml`: which tracker keeps task state, `files` or `kata` with Kata's home directory and project name; the regression commands, the gate commands every task must pass, protected paths, tool directories workers may write, paths hidden from workers, the commands that build library documentation, the order of routes with the server settings each local route requires, and the limits on a worker. `lw init` writes a starting file.
+- Project settings in `.lw/project.toml`: which tracker keeps task state, `files` or `kata` with Kata's home directory and project name; the regression commands, the gate commands every task must pass, protected paths, tool directories workers may write, paths hidden from workers, the commands that build library documentation, the order of routes with the server settings each local route requires, and the limits on a worker. `lw sync` writes a starting file.
 - Optionally a rules file named in the settings. Its text is added to every worker's prompt, because local workers run in Claude Code's bare mode and do not load a project's `AGENTS.md` or `CLAUDE.md`.
 - A task file, `.lw/tasks/<id>.toml`: the goal in words, the paths the worker may change, and the acceptance commands that must succeed. It may state a `purpose`, one of `project`, `measurement` and `review`; a file that states none is a project task. It may also state `needs`, the tasks whose work it builds on, and `milestone` and `serves`, which nothing checks yet.
 - Optional test files in `.lw/tasks/<id>.files/`. The orchestrator writes them, the supervisor copies them into the working copy, and the worker may not change them (CHK-1).
 - Optionally library documentation in `.lw/reference/`, built by `lw reference` from the project's `reference` commands. `lw/apidoc.py` turns a documentation tool's HTML pages into plain text files with an index. When the directory holds files, every worker's prompt names it and tells the worker to look an interface up there before reading a library's source. Each attempt records whether it had this.
-- A baseline, recorded by `lw init`: which regression tests already fail at the current commit, so that an old failure is not blamed on new work.
+- A baseline, recorded by `lw sync`: which regression tests already fail at the current commit, so that an old failure is not blamed on new work.
 
 **One attempt**
 
@@ -416,7 +423,7 @@ The acceptance and regression commands run inside the same sandbox, because they
 - From these the supervisor computes first-pass yield: the share of tasks a route passed on its first attempt. An attempt whose worker never started, with the check `launch` or `settings`, is left out, and so is an `interrupted` one.
 - A route is skipped for a kind of task when its yield over its most recent tasks of that kind falls below a threshold. Both numbers are in the `[routing]` table.
 - A set fraction of passed tasks is marked for close review by the orchestrator, also set in `[routing]`.
-- `lw queue` lists the tasks by state with what each waits on, and `lw ready` the ones that can start. With the Kata tracker `lw sync` brings the tickets in line with the files and `lw ready` syncs and then asks Kata.
+- `lw queue` lists the tasks by state with what each waits on, and `lw ready` the ones that can start. With the Kata tracker `lw tickets` brings the tickets in line with the files and `lw ready` syncs and then asks Kata.
 - `lw status` and `lw query` print these figures. `lw query --purpose` counts only the tasks of one purpose.
 
 **What the supervisor does not do**
@@ -441,7 +448,7 @@ Every failed attempt is recorded with the name of what failed it. That name poin
 | `acceptance` | Worker's code, or an acceptance test that asks for the wrong thing | The check output in `.lw/runs/<task>/`; the test files in `.lw/tasks/<id>.files/` |
 | `project_gate` | Worker's code, usually a lint or documentation warning | The `gate-N.log` file in `.lw/runs/<task>/`; `[gates]` in `.lw/project.toml` |
 | `off_limits` | Worker reached for a source the project forbids. Report to Jim. | The transcript in `.lw/runs/<task>/`; `hidden` in `.lw/project.toml` |
-| `regression` | Worker's code broke something else, or a test that passes only sometimes | The check output; the baseline recorded by `lw init` |
+| `regression` | Worker's code broke something else, or a test that passes only sometimes | The check output; the baseline recorded by `lw sync` |
 | `interrupted` | Nobody's fault: the run was stopped by hand. It is never the subject of a hand-off note, so `_ESCALATION` has no row for it. | The patch and transcript in `.lw/runs/<task>/`; then run the task again or finish it and review it with `--takeover` |
 | `route_skipped` | Records and routing | `lw query` for that route and kind of task; `[routing]` in `.lw/project.toml` |
 | Passed every check but wrong | Orchestrator's review, or acceptance tests that are too weak | The branch's diff against the task's goal |
@@ -546,3 +553,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 34 | 2026-11-27 | Step 4b built by a Sonnet subagent and merged after the orchestrator's review: Kata as a second place for task state, `lw sync`. Appendix A updated. No requirement changed. |
 | 35 | 2026-11-27 | Steps 4c, 1a and 1b built by a Sonnet subagent and merged after the orchestrator's review: `lw queue --write`, the plan files, `lw plan check` and `lw plan render`. Appendix A updated. No requirement changed. |
 | 36 | 2026-11-27 | Steps 2 and 3 built by a Sonnet subagent and merged after the orchestrator's review: `lw trace` and `lw triage`. Appendix A updated. No requirement changed. |
+| 37 | 2026-11-27 | Step 5 built by a Sonnet subagent and merged: set-up by a repeatable `lw sync` from templates, as Jim asked, and `lw doctor`. `lw init` is gone and the command for Kata's tickets is `lw tickets`. PLAN-1 to PLAN-5 are built; section 6 gets their verification and Appendix A their state. PLAN-5 is not reworded: one step still sets a project up. |

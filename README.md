@@ -119,10 +119,10 @@ project = "my-project"
 Then, from the project's directory:
 
 ```bash
-../../bin/lw sync
+../../bin/lw tickets
 ```
 
-It makes one ticket for each task file, links a task to the tasks it needs as blockers, and makes each ticket show its task's state. It prints what it changed, or `nothing to change`. The first run binds the directory to the Kata project: it writes a file `.kata.toml` there and adds a line to `.gitignore`. `../../bin/lw ready` runs the same sync and then prints the tasks that Kata offers as ready.
+It makes one ticket for each task file, links a task to the tasks it needs as blockers, and makes each ticket show its task's state. It prints what it changed, or `nothing to change`. The first run binds the directory to the Kata project: it writes a file `.kata.toml` there and adds a line to `.gitignore`. `../../bin/lw ready` does the same work first and then prints the tasks that Kata offers as ready.
 
 How a ticket shows a task's state:
 
@@ -135,7 +135,7 @@ How a ticket shows a task's state:
 | Merged | Closed, with the merged commit as evidence |
 | Ready or blocked | Open, no label; Kata hides a blocked one from `kata ready` |
 
-The task and outcome files stay the record. When Kata is down a run goes on and prints a warning, and the next `lw sync` puts the tickets right.
+The task and outcome files stay the record. When Kata is down a run goes on and prints a warning, and the next `lw tickets` puts the tickets right.
 
 No real project uses this yet: the first will be `test-projects/turtle-2`. So far it is proved by scripted tests against a real Kata. What you can look at now is the throwaway project of the evaluation, `pmb-kata-eval`, with ten sample tickets. These commands were run on it on 2026-11-27:
 
@@ -230,7 +230,64 @@ It exits 0 only when the task passed. Passed work is on the branch `lw/TASK-aN` 
 | A project's tasks, outcomes, records and transcripts | `<project>/.lw/` |
 | The supervisor's behaviour, case by case | `tests/test_supervisor.py` |
 
-## Not written yet
+## Set PushMyButtons up for a repository
 
-- **Setting PushMyButtons up for any repository**, outside this one: comes with step 5 of the plan (`lw init --template`, `lw doctor`).
-- **Using it inside an agentic workflow:** how an orchestrator session plans, traces, runs, reviews and triages with these commands. It comes after step 5.
+What the machine needs: this repository; Python 3.11 or later; `git`; `bwrap`, the sandboxing tool of the package `bubblewrap`; Claude Code as the command `claude`; and something for a worker to talk to, which is a model server that speaks the Anthropic Messages API, or your Claude sign-in for the Claude routes. Kata is needed only when a project keeps its tickets there.
+
+The repository to work on must be a git repository with at least one commit, and must not be under `/tmp`: the sandbox leaves `/tmp` writable, so a project there is not confined.
+
+```bash
+cd /path/to/your/repository
+```
+
+```bash
+~/programming/push-my-buttons/bin/lw sync --template python
+```
+
+The templates are `generic`, `python` and `rust`. The first sync writes into `.lw/`:
+
+| File | What it is | Who changes it |
+| --- | --- | --- |
+| `template.common.toml` | Settings every project gets: routes, model servers, limits | `lw sync` only |
+| `template.toml` | What this kind of project adds, and the template's name | `lw sync` only |
+| `rules.template.md` | Rules given to every worker | `lw sync` only |
+| `project.toml` | This project's own settings, laid over the two above | You and the orchestrator; `lw sync` never changes it |
+
+It also records the baseline: which tests already fail, so that an old failure is not blamed on new work.
+
+Then say in `project.toml` what is this project's own: its gate commands under `[gates]`, protected paths, a rules file of its own as `rules_file`, a tracker. A table there is merged with the template's key by key; any other value replaces the template's.
+
+```bash
+~/programming/push-my-buttons/bin/lw doctor
+```
+
+It says, one line per check, whether the project is ready for a worker: settings, set-up, rules, sandbox, the regression and gate commands, the model servers, the tracker, the plan. A line that starts `missing:` has to be put right first; `--quick` leaves out the commands, which can take minutes.
+
+**Bring a project up to date** after this system has been refined, for example with better limits or rules:
+
+```bash
+~/programming/push-my-buttons/bin/lw sync
+```
+
+It uses the template the first sync used, rewrites the three template files, and prints for each file whether it changed; `git diff` then shows what the refinement was. `lw sync --check` prints what would change and changes nothing.
+
+A project set up before templates existed, such as `test-projects/turtle-1`, has only a `project.toml` and works as it did. `lw sync --template NAME` there adds the template files underneath it.
+
+Proved so far by scripted tests and by hand on a throwaway Python project, on 2026-11-27. No project outside this repository has been set up and run with a worker yet, and the Rust and generic templates have not been used in a run.
+
+## Use it inside an agentic workflow
+
+The orchestrator is a Claude Code session started in the project. One milestone goes like this; each step is a command above.
+
+1. **Plan.** Keep `.lw/requirements.toml` and `.lw/milestones.toml` current, with one milestone `current`. `lw plan check`, then `lw plan render`.
+2. **Decompose** the current milestone only: one task file per piece in `.lw/tasks/`, with `milestone`, `serves`, `needs`, the goal, the allowed paths and the acceptance commands. The orchestrator writes each task's acceptance tests into `.lw/tasks/<task>.files/` and names the requirement IDs in them.
+3. **Trace.** `lw trace` until it prints `trace ok`.
+4. **Check the set-up.** `lw doctor`.
+5. **Run.** `lw ready` names what can start; `lw run TASK` for each, two at a time when there are two model servers. `lw queue` and `lw_follow.py` show progress.
+6. **Review** each passed task against its goal, correct what breaks a stated point, merge the branch `lw/TASK-aN` into `integration`, and record `lw review TASK accept` with every defect and its kind. Only merged work lets the tasks that need it start.
+7. **Triage** what turned up: `lw triage defect` for a fault in the work, `lw triage amendment` for a gap in the spec. An amendment of scope waits for the user's `lw triage answer`.
+8. **Close the milestone:** run its exit criteria on `integration`, merge to `main`, set the milestone to `done` and the next to `current`, and report.
+
+With `tracker = "kata"`, `lw tickets` after steps 2, 6 and 7 keeps the tickets in line, and `kata list` shows the same state to anyone who looks.
+
+This loop has not been run from end to end yet. Its first run is `test-projects/turtle-2`.

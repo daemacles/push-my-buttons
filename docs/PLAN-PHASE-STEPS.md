@@ -1,6 +1,6 @@
 # PLAN-1 to PLAN-5: the steps
 
-**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0, 4a, 4b, 4c, 1a, 1b, 2 and 3 are done; step 5 is not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
+**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Every step is built, as of 2026-11-27. What is left is the proof on real work, `test-projects/turtle-2`. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
 
 **Order**, set by Jim: PLAN-4, PLAN-1, PLAN-2, PLAN-3, PLAN-5.
 
@@ -60,7 +60,7 @@
 **3. Triage (PLAN-3).** `lw triage defect` opens a task linked to the task it was found in. `lw triage amendment` writes a proposed amendment into `DECISIONS.md`; one marked as changing scope puts a note in `.lw/inbox/jim/` and holds back the tasks that serve the requirement until Jim answers. A review that records a defect of the kind `task gap` proposes an amendment by itself.
 *Test:* both paths scripted, with the held-back task staying out of `lw ready`.
 
-**5, as changed by Jim on 2026-11-27: set-up by `lw sync`, which can be run again.** His words: "change `init` to `sync`, so that refinements to this system can be updated where it's being used. First sync requires a template and later ones default to what the first sync called? Use that unless you see problematic failure modes, in which case go with an option of your choosing." The orchestrator's design, with what it changes of that and why:
+**5, as changed by Jim on 2026-11-27: set-up by `lw sync`, which can be run again. Built 2026-11-27** as designed below. His words: "change `init` to `sync`, so that refinements to this system can be updated where it's being used. First sync requires a template and later ones default to what the first sync called? Use that unless you see problematic failure modes, in which case go with an option of your choosing." The orchestrator's design, with what it changes of that and why:
 
 - `lw sync --template NAME` on a directory sets it up; `lw sync` later brings it up to date with the template the first one used. A first sync without a template is refused with the list of templates. `lw init` goes.
 - A later sync must not rewrite `.lw/project.toml`: that file holds what was set for this project by hand, such as limits taken from measured runs, and Python has no writer for TOML that keeps comments. So a sync copies the system's template into the project as `.lw/template.toml` and its rules as `.lw/rules.template.md`, files nobody edits by hand, and the project's own `project.toml` and rules file hold only what differs. Settings are the template's with the project's laid over them, table by table. A refinement of a template reaches a project when someone runs `lw sync` there and not before, and git shows what it changed.
