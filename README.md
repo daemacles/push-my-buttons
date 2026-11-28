@@ -37,6 +37,21 @@ A task is queued behind another by a `needs` entry in its task file, `.lw/tasks/
 
 Work that is not a task of a project, such as a decision that waits for you, is in `WORK_QUEUE.md` at the top of this repository. The orchestrator keeps it by hand.
 
+**Keep the queue in a file**
+
+```bash
+../../bin/lw queue --write ../../WORK_QUEUE.md
+```
+
+It writes the same list, as Markdown, between two marker lines of the file and leaves everything else in the file alone. The file must already hold the two lines, with the name of the project's directory in them:
+
+```
+<!-- lw:queue turtle-2 begin -->
+<!-- lw:queue turtle-2 end -->
+```
+
+Writing twice changes nothing, and several projects can each have a region in one file. No file has these markers yet; `WORK_QUEUE.md` gets them when `test-projects/turtle-2` starts.
+
 **Watch a worker think**
 
 ```bash
@@ -146,6 +161,24 @@ Kata also has `kata tui`, a browser in the terminal, and `kata ui`, a web page. 
 
 The first Kata command starts a small background program, the daemon, which stays until `kata daemon stop`.
 
+## Check a project's plan
+
+A project can keep its plan as two files that are checked: `.lw/requirements.toml`, which gives each requirement an ID and quotes the words of the spec it stands for, and `.lw/milestones.toml`, which lists the milestones in order with their state, exit criteria and requirement IDs. The spec itself is not edited. The form of both files is at the top of `lw/plan.py`.
+
+```bash
+../../bin/lw plan check
+```
+
+It prints one line per fault and exits 1 when there is any: an ID used twice, words that are no longer in the spec, a milestone with no exit criterion or with an unknown requirement, states out of order, a plan file that git does not track, a milestone table that is out of date. A clean plan prints `plan ok: N requirements, M milestones`.
+
+```bash
+../../bin/lw plan render
+```
+
+It writes the milestone table into the file that `milestones.toml` names as `document`, between the lines `<!-- lw:milestones begin -->` and `<!-- lw:milestones end -->`.
+
+No real project has these files yet. The commands were run by hand on a throwaway project on 2026-11-27, and `test-projects/turtle-2` will be the first to use them.
+
 ## Run a task
 
 The orchestrator does this; you can too.
@@ -170,4 +203,5 @@ It exits 0 only when the task passed. Passed work is on the branch `lw/TASK-aN` 
 ## Not written yet
 
 - **Setting PushMyButtons up for any repository**, outside this one: comes with step 5 of the plan (`lw init --template`, `lw doctor`).
-- **Using it inside an agentic workflow:** how an orchestrator session plans, traces, runs, reviews and triages with these commands. It comes after steps 1 to 3, when those commands exist.
+- **Tracing a milestone and triaging a finding:** steps 2 and 3 of the plan.
+- **Using it inside an agentic workflow:** how an orchestrator session plans, traces, runs, reviews and triages with these commands. It comes after steps 2, 3 and 5, when those commands exist.

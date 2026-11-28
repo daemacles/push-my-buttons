@@ -1,6 +1,6 @@
 # PLAN-1 to PLAN-5: the steps
 
-**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0, 4a and 4b are done; the others are not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
+**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0, 4a, 4b, 4c, 1a and 1b are done; steps 2, 3 and 5 are not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
 
 **Order**, set by Jim: PLAN-4, PLAN-1, PLAN-2, PLAN-3, PLAN-5.
 
@@ -43,8 +43,10 @@
 **4b. Kata as a second backend. Built 2026-11-27** by a Sonnet subagent, reviewed and merged by the orchestrator; 11 tests in `tests/test_tracker_kata.py`. As built, the files stay the record and Kata is brought in line with them by `lw sync`; a ticket is closed at the merge. The step as planned: `tracker = "files"` or `"kata"` in `project.toml`. The task file stays the task's definition, fixed in writing with its digest (CHK-1); Kata holds only state. The supervisor claims at the start, closes with the acceptance command as evidence on a pass, and labels the issue for review on a hand-off.
 *Test:* the scenarios of step 0 and the kill of 4a run against both backends from one parametrised test; the Kata half is skipped where Kata is not installed.
 
-**4c. The queue from the tracker.** `lw queue` prints what is in progress, ready and waiting. `WORK_QUEUE.md` keeps a hand-written part for what is not a task.
+**4c. The queue from the tracker. Built 2026-11-27** as `lw queue --write FILE`, which writes the queue into a marked region of a file. `WORK_QUEUE.md` gets its markers when `test-projects/turtle-2` starts. The step as planned: `lw queue` prints what is in progress, ready and waiting. `WORK_QUEUE.md` keeps a hand-written part for what is not a task.
 *Test:* the printed queue of a scripted project in three states.
+
+**1a and 1b. Built 2026-11-27,** scripted only. The proof on a copy of turtle was not made: Jim froze `test-projects/turtle-1` that day, so the first real plan files will be those of `test-projects/turtle-2`. The steps as planned:
 
 **1a. Stable requirement IDs (PLAN-1).** `.lw/requirements.toml` gives each requirement an ID and the words of the spec it stands for. `lw plan check` fails when an ID is used twice or its words are no longer in the spec. The spec file itself is not edited, so a spec that is a copy of someone else's, as `test-projects/turtle-1/SPEC.md` is, can be traced as well as one we write.
 **1b. Milestones as data.** `.lw/milestones.toml`: order, exit criteria, the requirement IDs of each. `lw plan check` also fails on a milestone with no exit criterion or an unknown ID, and on a project with no decisions record in git. The table in `MILESTONES.md` is generated between two markers; its prose stays.

@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 34)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 35)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -260,7 +260,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 18:22 PST.
+**Last updated:** 2026-11-27 18:39 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -285,7 +285,8 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Review by the large model (ROLE-5) | By hand: the orchestrator writes a review task for a passed task and runs it on the route `local-review`, the large model with a two-hour limit; the supervisor has no step that makes one. Run 12 times as a measurement in milestone 4 and on both of the fast model's passes in milestone 5. |
 | Task state (`lw/tracker.py`, `lw queue`, `lw ready`) | Built on 2026-11-27 as step 0 of `docs/PLAN-PHASE-STEPS.md`: a task file may name the tasks it needs, and a task's state is read from its task file, its outcome and its lock. Scripted, and read against the first project's records; no real task has stated a need. Kata as a second place for this state is not built. |
 | Merge command | Not built. The orchestrator merges with git directly. |
-| Planning loop (PLAN-1 to PLAN-3) | Not built. A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The first project uses a light form by hand: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
+| Plan files (PLAN-1; `lw/plan.py`, `lw plan check`, `lw plan render`) | Built on 2026-11-27 (steps 1a and 1b), scripted only: requirement IDs in `.lw/requirements.toml` checked against the words of the spec, milestones in `.lw/milestones.toml` with states, exit criteria and requirement IDs, a generated milestone table, and a check that the plan is kept in git. No real project has these files yet. `lw queue --write` (step 4c) writes the queue into a marked region of a file. |
+| Planning loop (PLAN-2, PLAN-3) | Not built: the trace check and triage are steps 2 and 3 of `docs/PLAN-PHASE-STEPS.md`. A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The first project uses a light form by hand: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
 | Issue tracker (PLAN-4) | Built on 2026-11-27 (step 4b), scripted only: with `tracker = "kata"` in a project's settings, `lw sync` keeps one Kata ticket per task in line with the task and outcome files, `lw ready` answers from Kata, and a run claims and labels its ticket. Tested against a real Kata in `tests/test_tracker_kata.py`; no real project uses it yet. |
 | One-step project set-up (PLAN-5) | Partly: `lw init` writes starting settings and records the baseline; gates, rules and limits are then edited by hand. |
 
@@ -303,6 +304,7 @@ Paths are relative to `~/programming/push-my-buttons` unless they start with `.l
 | **Route** | Names where a worker's requests go. `fast` and `local` are the two local model servers. `haiku` and `sonnet` are Claude models on Jim's subscription sign-in. `orchestrator` and `jim` are not workers: reaching one hands the task to that party. | `routes` and `[models.*]` in `.lw/project.toml` |
 | **Model servers** | Two Strata processes, one for the fast model and one for the large model. A local model server answers one worker at a time. | Section 2, under Serving layout, for the models, ports and start commands; `serving/` for the configs; `runs/servers/` for the output |
 | **Tracker** | Says what state each task is in and which may start: running, ready, blocked, in review, accepted, merged, handed off, interrupted or rejected. It derives this on each call from the task files, the outcome files and the task locks, and stores nothing. The supervisor asks it before a run whether the task's needs are merged. A project may also keep a ticket per task in Kata: the files stay the record, the tickets are brought in line with them, a ticket is closed only when its task is merged, and a Kata that is down costs a run a warning and nothing else. | `lw/tracker.py`; `README.md` for the commands |
+| **Plan** | Reads a project's requirements and milestones files and reports every fault in them: an ID used twice, words that are no longer in the spec, a milestone without an exit criterion, states out of order, a plan file git does not track, a stale milestone table. It never edits the spec. | `lw/plan.py`; `README.md` for the commands |
 | **Records** | One line per attempt, and the yield figures computed from them that decide routing. | `lw/records.py`; `.lw/records/attempts.jsonl`; `lw status` and `lw query` |
 | **Viewer** | `bin/lw_follow.py` prints a worker's thinking, tool calls and results as they are written, for the task named with `--task` or chosen from a prompt when several workers run. Each section starts with the time, the turn number, the prompt size and the last turn's writing speed. It only reads. | `bin/lw_follow.py` |
 | **Power log and cost** | `bin/powerlog.py` samples the power of the cards, the processors and the memory while a measurement runs. `bin/power_cost.py` matches the samples to attempt records and prints energy and cost per attempt. | `bin/powerlog.py`; `bin/power_cost.py`; `runs/power/` |
@@ -540,3 +542,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 32 | 2026-11-27 | The first project is at `test-projects/turtle-1`, moved and frozen by Jim; its rerun will be `test-projects/turtle-2`. Kata evaluated (step 4a): section 2 and A.1 updated. No requirement changed. |
 | 33 | 2026-11-27 | The planning phase is built by Claude alone, by Jim's decision: the orchestrator with Sonnet subagents, and no local worker until `test-projects/turtle-2`. Section 3 and the ledger updated. No requirement changed. |
 | 34 | 2026-11-27 | Step 4b built by a Sonnet subagent and merged after the orchestrator's review: Kata as a second place for task state, `lw sync`. Appendix A updated. No requirement changed. |
+| 35 | 2026-11-27 | Steps 4c, 1a and 1b built by a Sonnet subagent and merged after the orchestrator's review: `lw queue --write`, the plan files, `lw plan check` and `lw plan render`. Appendix A updated. No requirement changed. |
