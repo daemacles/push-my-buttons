@@ -58,7 +58,16 @@
 **3. Triage (PLAN-3).** `lw triage defect` opens a task linked to the task it was found in. `lw triage amendment` writes a proposed amendment into `DECISIONS.md`; one marked as changing scope puts a note in `.lw/inbox/jim/` and holds back the tasks that serve the requirement until Jim answers. A review that records a defect of the kind `task gap` proposes an amendment by itself.
 *Test:* both paths scripted, with the held-back task staying out of `lw ready`.
 
-**5. One-step set-up (PLAN-5).** `lw init --template rust` writes the settings of Appendix A.6, the rules file and the tracker choice, and records the baseline with its failing tests, as now. `lw doctor` runs every gate once, opens the sandbox and asks the servers, and says what is missing.
+**5, as changed by Jim on 2026-11-27: set-up by `lw sync`, which can be run again.** His words: "change `init` to `sync`, so that refinements to this system can be updated where it's being used. First sync requires a template and later ones default to what the first sync called? Use that unless you see problematic failure modes, in which case go with an option of your choosing." The orchestrator's design, with what it changes of that and why:
+
+- `lw sync --template NAME` on a directory sets it up; `lw sync` later brings it up to date with the template the first one used. A first sync without a template is refused with the list of templates. `lw init` goes.
+- A later sync must not rewrite `.lw/project.toml`: that file holds what was set for this project by hand, such as limits taken from measured runs, and Python has no writer for TOML that keeps comments. So a sync copies the system's template into the project as `.lw/template.toml` and its rules as `.lw/rules.template.md`, files nobody edits by hand, and the project's own `project.toml` and rules file hold only what differs. Settings are the template's with the project's laid over them, table by table. A refinement of a template reaches a project when someone runs `lw sync` there and not before, and git shows what it changed.
+- A sync also keeps `.lw/.gitignore` and the directories right and records the baseline, as `lw init` did, and prints what it changed.
+- A project set up before templates existed has no `.lw/template.toml` and loads as it always did.
+- The name `lw sync` was taken in step 4b by the command that brings Kata's tickets in line. That command becomes `lw tickets`; `lw ready` still does it by itself.
+- `lw doctor` as first planned.
+
+The step as first planned: **5. One-step set-up (PLAN-5).** `lw init --template rust` writes the settings of Appendix A.6, the rules file and the tracker choice, and records the baseline with its failing tests, as now. `lw doctor` runs every gate once, opens the sandbox and asks the servers, and says what is missing.
 *Test:* `lw init` on a new repository and on one with a failing test, each followed by a clean `lw doctor` and a scripted task that passes.
 
 **Verification of the phase.** Section 6 of the spec gets one line per PLAN requirement, naming the test above. The proof on real work is `test-projects/turtle-2`: set up in one step, traced, tracked in Kata and triaged with these commands.

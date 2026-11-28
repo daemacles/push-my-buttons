@@ -2,7 +2,7 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 18:39 PST
+Last updated: 2026-11-27 21:33 PST
 
 ## In progress
 
@@ -10,7 +10,7 @@ Last updated: 2026-11-27 18:39 PST
 
 ## Queued, in this order
 
-1. PLAN-1 to PLAN-5 by the steps of `docs/PLAN-PHASE-STEPS.md`, approved by Jim on 2026-11-27. Steps 0 and 4a are done; Kata passed its evaluation (`MEASUREMENTS.md`). Steps 0, 4a, 4b, 4c, 1a and 1b are done. Next: step 2, the trace check, then step 3, triage, then step 5, one-step set-up; each goes to a Sonnet subagent with the orchestrator's brief and review. By Jim's decision of 2026-11-27 no local worker is used on this repository; they come back with `test-projects/turtle-2`. The `.lw/` set-up of this repository stays unused.
+1. PLAN-1 to PLAN-5 by the steps of `docs/PLAN-PHASE-STEPS.md`, approved by Jim on 2026-11-27. Steps 0 and 4a are done; Kata passed its evaluation (`MEASUREMENTS.md`). Steps 0, 4a, 4b, 4c, 1a and 1b are done. Steps 2 and 3, the trace check and triage, are with a Sonnet subagent. Then step 5 as Jim changed it on 2026-11-27: set-up by `lw sync`, which can be run again to bring a project up to date (`docs/PLAN-PHASE-STEPS.md`). By Jim's decision of 2026-11-27 no local worker is used on this repository; they come back with `test-projects/turtle-2`. The `.lw/` set-up of this repository stays unused.
 2. turtle task t28: a good reload deletes the last-good copy of the script. Decided by Jim on 2026-11-27: the back-up is the user's business and the toy stays simple. Not started; it needs a task file, tests, a line in `test-projects/turtle-1/DECISIONS.md` and a change to step 2's note in `test-projects/turtle-1/MILESTONES.md`.
 3. The review of routing and the choice of models (spec OI-11), after the PLAN work. It is to try the llama.cpp build Unsloth's model pages use, which also answers for Strata's loop recovery that never fired. Figures: the block of milestone 6 in `MEASUREMENTS.md`.
 4. The `test-projects/turtle-2` rerun with Kata, after the routing review. It needs Jim's ruling on a write path for Kata's database, which defaults to `~/.kata`.
