@@ -47,7 +47,7 @@ Usage:
     python3 -m lw.supervisor --project DIR triage amendment --title TEXT --text TEXT [--requirement ID ...] [--scope]
     python3 -m lw.supervisor --project DIR triage answer ID approve|decline [--note TEXT]
     python3 -m lw.supervisor --project DIR ready
-    python3 -m lw.supervisor --project DIR sync
+    python3 -m lw.supervisor --project DIR tickets
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
 """
 
@@ -1178,8 +1178,8 @@ def _tell_board(report: Callable[..., None], task_id: str, *args: str) -> None:
     except tracker.TrackerError as exc:
         # The task and outcome files are the record and the supervisor has
         # written them, so a tracker that is down must not fail or interrupt
-        # the run. A later `lw sync` brings the tracker in line again.
-        print(f"lw run: warning: the tracker did not record {task_id}: {exc}; `lw sync` repairs it", file=sys.stderr)
+        # the run. A later `lw tickets` brings the tracker in line again.
+        print(f"lw run: warning: the tracker did not record {task_id}: {exc}; `lw tickets` repairs it", file=sys.stderr)
 
 
 def _run_task(project: Project, task_id: str, base: str | None, routes: list[str] | None) -> dict:
@@ -1850,10 +1850,10 @@ def main(argv: list[str] | None = None) -> int:
         The process exit status. It is one when a task given to ``run`` did
         not pass or could not start, when ``trace`` finds a gap or cannot read the plan, when ``triage`` cannot record what it is given, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
-        or ``sync`` could not open the tracker or the tracker failed, and when ``queue --write``
+        or ``tickets`` could not open the tracker or the tracker failed, and when ``queue --write``
         finds the markers of its region missing or cannot use the file. ``plan check`` prints one
-        line per finding and returns one when there is any; ``plan render`` returns one when it cannot write the table. ``sync`` prints
-        what it changed, or ``nothing to change``; ``ready`` syncs first and prints
+        line per finding and returns one when there is any; ``plan render`` returns one when it cannot write the table. ``tickets`` prints
+        what it changed, or ``nothing to change``; ``ready`` runs the same work first and prints
         the names of the tasks the tracker offers. It is 130 when ``run``
         was interrupted from the keyboard or by SIGTERM; the task under way
         then has an outcome and the tasks after it are not started.
@@ -1905,8 +1905,8 @@ def main(argv: list[str] | None = None) -> int:
     trace_cmd.add_argument("--milestone", metavar="ID", help="the milestone to check; default: the current one")
     plan_cmd = sub.add_parser("plan", help="check the requirements and milestones files, or write the milestone table into its document")
     plan_cmd.add_argument("plan_cmd", choices=["check", "render"], help="check: print every fault of the plan; render: write the table")
-    sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after a sync")
-    sub.add_parser("sync", help="bring the tracker in line with the task and outcome files, and print what changed")
+    sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after the tickets are brought in line")
+    sub.add_parser("tickets", help="bring the tracker in line with the task and outcome files, and print what changed")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
     query.add_argument("--route")
     query.add_argument("--kind")
@@ -1986,7 +1986,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "reviews":
         print(reviews_report(project))
         return 0
-    if args.cmd in ("queue", "ready", "sync"):
+    if args.cmd in ("queue", "ready", "tickets"):
         try:
             board = _open_board(project)
             if args.cmd == "queue" and args.write:
@@ -1995,11 +1995,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{args.write}: region '{name}' {'changed' if changed else 'unchanged'}")
             elif args.cmd == "queue":
                 print(tracker.queue_report(board.tasks(), args.all))
-            elif args.cmd == "sync":
+            elif args.cmd == "tickets":
                 lines = board.sync()
                 print("\n".join(lines) if lines else "nothing to change")
             else:
-                # What the sync changed goes to standard error, so that standard output holds the task names alone.
+                # What the ticket work changed goes to standard error, so that standard output holds the task names alone.
                 for line in board.sync():
                     print(f"sync: {line}", file=sys.stderr)
                 for entry in board.ready():

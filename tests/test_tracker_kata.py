@@ -344,7 +344,7 @@ def test_a_tracker_fault_is_a_warning_in_a_run(kit, tmp_path, capsys):
     supervisor._tell_board(board.needs_review, "a", "no_change")
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 3
-    assert all(line.startswith("lw run: warning: the tracker did not record a: kata ") and line.endswith("`lw sync` repairs it") for line in err)
+    assert all(line.startswith("lw run: warning: the tracker did not record a: kata ") and line.endswith("`lw tickets` repairs it") for line in err)
 
 
 def _settings(kit: Kit, extra: str = 'tracker = "kata"\n[kata]\nhome = "{home}"\nproject = "kit"\n') -> None:
@@ -363,13 +363,13 @@ def test_the_commands_sync_and_ready_use_the_kata_tracker_of_the_settings(kit, c
     assert out.out == "a\n"
     assert out.err.count("sync: ") == 3
 
-    assert supervisor.main([*where, "sync"]) == 0
+    assert supervisor.main([*where, "tickets"]) == 0
     assert capsys.readouterr().out == "nothing to change\n"
 
     work_a = kit.work("a")
     kit.outcome("a", state="passed", commit=work_a, verdict="accept", reviewed={"commit": work_a})
     kit.merge(work_a)
-    assert supervisor.main([*where, "sync"]) == 0
+    assert supervisor.main([*where, "tickets"]) == 0
     assert "a: ticket" in capsys.readouterr().out
     assert supervisor.main([*where, "ready"]) == 0
     assert capsys.readouterr().out == "b\n"
@@ -381,12 +381,12 @@ def test_the_commands_report_a_failing_tracker_and_an_unknown_one(kit, tmp_path,
     kit.task("a")
     where = ["--project", str(kit.root)]
     (kit.lw / "project.toml").write_text('tracker = "jira"\n')
-    for command in ("sync", "ready", "queue"):
+    for command in ("tickets", "ready", "queue"):
         assert supervisor.main([*where, command]) == 1
         assert f"lw {command}: unknown tracker 'jira'" in capsys.readouterr().err
     (kit.lw / "project.toml").write_text('tracker = "kata"\n')
-    assert supervisor.main([*where, "sync"]) == 1
-    assert "lw sync: tracker 'kata' needs `home` and `project`" in capsys.readouterr().err
+    assert supervisor.main([*where, "tickets"]) == 1
+    assert "lw tickets: tracker 'kata' needs `home` and `project`" in capsys.readouterr().err
     blocker = tmp_path / "plain-file"
     blocker.write_text("not a directory")
     _settings(kit, f'tracker = "kata"\n[kata]\nhome = "{blocker}/home"\nproject = "kit"\n')
@@ -394,5 +394,5 @@ def test_the_commands_report_a_failing_tracker_and_an_unknown_one(kit, tmp_path,
     assert capsys.readouterr().err.startswith("lw ready: kata ")
     # The default needs no setting at all.
     (kit.lw / "project.toml").unlink()
-    assert supervisor.main([*where, "sync"]) == 0
+    assert supervisor.main([*where, "tickets"]) == 0
     assert capsys.readouterr().out == "nothing to change\n"
