@@ -177,7 +177,37 @@ It prints one line per fault and exits 1 when there is any: an ID used twice, wo
 
 It writes the milestone table into the file that `milestones.toml` names as `document`, between the lines `<!-- lw:milestones begin -->` and `<!-- lw:milestones end -->`.
 
-No real project has these files yet. The commands were run by hand on a throwaway project on 2026-11-27, and `test-projects/turtle-2` will be the first to use them.
+**Trace the current milestone**
+
+```bash
+../../bin/lw trace
+```
+
+It checks the milestone whose state is `current`, or the one named with `--milestone ID`: every requirement of it must be served by a task, and named by a test of such a task. A task belongs to a milestone through `milestone = "M1"` in its task file and serves requirements through `serves = ["R-1"]`. A test names a requirement when the ID stands in a file of the task's `.files/` directory. A requirement marked `check = "hand"` in `requirements.toml` is one a person validates: it needs a task and no test. A clean trace prints `trace ok: ...`; otherwise one line per gap and exit status 1. `lw run` refuses a task whose milestone does not trace.
+
+**Triage a finding**
+
+Something unexpected found in testing is either a defect in the work or a gap in the spec.
+
+```bash
+../../bin/lw triage defect TASK --title "..." --text "..."
+```
+
+It writes a draft task, `TASK-d1`, linked to the task the defect was found in. A draft shows in the queue as `Draft` and cannot run until the orchestrator has given it allowed paths and acceptance commands and removed `draft = true`.
+
+```bash
+../../bin/lw triage amendment --title "..." --text "..." --requirement R-1 --scope
+```
+
+It records a proposed amendment to the spec in `.lw/amendments.toml` and in the project's decisions file. With `--scope` the change alters what is to be built: a note for you is written to `.lw/inbox/jim/`, and every task that serves a named requirement is held back, shown as `Blocked` in the queue, until you answer:
+
+```bash
+../../bin/lw triage answer A-1 approve --note "..."
+```
+
+or `decline`. A review that records a defect of the kind `task gap` proposes an amendment by itself.
+
+No real project has these files yet. The commands of this section were run by hand on throwaway projects on 2026-11-27, and `test-projects/turtle-2` will be the first to use them.
 
 ## Run a task
 
@@ -203,5 +233,4 @@ It exits 0 only when the task passed. Passed work is on the branch `lw/TASK-aN` 
 ## Not written yet
 
 - **Setting PushMyButtons up for any repository**, outside this one: comes with step 5 of the plan (`lw init --template`, `lw doctor`).
-- **Tracing a milestone and triaging a finding:** steps 2 and 3 of the plan.
-- **Using it inside an agentic workflow:** how an orchestrator session plans, traces, runs, reviews and triages with these commands. It comes after steps 2, 3 and 5, when those commands exist.
+- **Using it inside an agentic workflow:** how an orchestrator session plans, traces, runs, reviews and triages with these commands. It comes after step 5.

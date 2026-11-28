@@ -1,6 +1,6 @@
 # PLAN-1 to PLAN-5: the steps
 
-**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0, 4a, 4b, 4c, 1a and 1b are done; steps 2, 3 and 5 are not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
+**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0, 4a, 4b, 4c, 1a, 1b, 2 and 3 are done; step 5 is not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
 
 **Order**, set by Jim: PLAN-4, PLAN-1, PLAN-2, PLAN-3, PLAN-5.
 
@@ -51,6 +51,8 @@
 **1a. Stable requirement IDs (PLAN-1).** `.lw/requirements.toml` gives each requirement an ID and the words of the spec it stands for. `lw plan check` fails when an ID is used twice or its words are no longer in the spec. The spec file itself is not edited, so a spec that is a copy of someone else's, as `test-projects/turtle-1/SPEC.md` is, can be traced as well as one we write.
 **1b. Milestones as data.** `.lw/milestones.toml`: order, exit criteria, the requirement IDs of each. `lw plan check` also fails on a milestone with no exit criterion or an unknown ID, and on a project with no decisions record in git. The table in `MILESTONES.md` is generated between two markers; its prose stays.
 *Test:* a scripted project with each of those faults. *Proof on real work:* the files written for a copy of turtle, with its 14 boxes of section 6 and its six milestones.
+
+**2 and 3. Built 2026-11-27,** scripted only, and run by hand on a throwaway project. Added to the plan as it stood: a requirement can be marked as checked by hand, which needs a task and no test; a defect becomes a draft task that cannot run until the orchestrator finishes it; amendments are kept as data in `.lw/amendments.toml` beside the prose in the decisions file. The steps as planned:
 
 **2. Trace (PLAN-2).** `lw trace` for the current milestone: every requirement in it is served by at least one task and named by at least one test file of a task; a gap ends it with a failure, and `lw run` asks for a passing trace. Task files for a later milestone are reported.
 *Test:* a scripted milestone with a requirement no task serves, and one no test names. *Proof:* milestone 5 of the turtle copy traces clean.
