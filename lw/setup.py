@@ -13,9 +13,9 @@ nobody edits by hand:
     .lw/rules.template.md     the rules texts given to every worker
 
 and one file of its own, ``.lw/project.toml``, which is created once and never
-changed here. `lw.supervisor.load_project` lays the three layers over each
-other, and ``lw doctor`` (`lw.doctor`) uses `render` to tell whether the copies
-are current. `lw.supervisor` calls `sync` for the ``sync`` command and
+changed here. `lw.supervisor.load_project` lays the two settings copies and
+that file over each other. The command ``lw doctor``, in `lw.doctor`, uses `render` to tell whether
+the copies are current. `lw.supervisor` calls `sync` for the ``sync`` command and
 imports this module only when that command runs, because this module imports
 `lw.supervisor` itself.
 """
@@ -189,11 +189,12 @@ def sync(root: Path, template: str | None = None, check: bool = False, templates
         templates: Directory of the templates. None means the system's own.
 
     Returns:
-        One line per file, saying ``created``, ``updated`` or ``unchanged``
-        (``would create`` and ``would update`` when ``check`` is true), a line
-        for a switch of template when there is one, and then, unless ``check``,
-        one line per regression command with its baseline. The second value
-        is true when anything changed, or would change under ``check``.
+        One line per file, saying ``created``, ``updated`` or ``unchanged``,
+        a line for a switch of template when there is one, and then, unless
+        ``check`` is true, one line per regression command with its baseline.
+        Under ``check`` the first two words become ``would create`` and
+        ``would update``. The second value is true when anything changed, or
+        would change under ``check``.
 
     Raises:
         SetupError: The directory is not a git repository with a commit, no

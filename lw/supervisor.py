@@ -41,6 +41,7 @@ and is never merged by this program.
 
 Usage:
     python3 -m lw.supervisor --project DIR sync [--template NAME] [--check]
+    python3 -m lw.supervisor --project DIR doctor [--quick]
     python3 -m lw.supervisor --project DIR run [--base REV] [--routes R,R,...] TASK_ID [TASK_ID ...]
     python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect "KIND: TEXT" ...]
                                                   [--attempt N | --takeover COMMIT]
@@ -1769,7 +1770,8 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns:
         The process exit status. ``sync`` returns one when it cannot set the
-        project up, or under ``--check`` when anything would change. It is one when a task given to ``run`` did
+        project up, or under ``--check`` when anything would change; ``doctor``
+        returns one when a check is ``missing``. It is one when a task given to ``run`` did
         not pass or could not start, when ``trace`` finds a gap or cannot read the plan, when ``triage`` cannot record what it is given, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
         or ``tickets`` could not open the tracker or the tracker failed, and when ``queue --write``
@@ -1791,6 +1793,8 @@ def main(argv: list[str] | None = None) -> int:
     sync = sub.add_parser("sync", help="set the project up from the system's templates, or bring it up to date with them, and record the baseline")
     sync.add_argument("--template", metavar="NAME", help="the kind of project; default: the one the project was set up with")
     sync.add_argument("--check", action="store_true", help="write nothing, print what would change, and exit 1 when anything would")
+    doctor_cmd = sub.add_parser("doctor", help="say whether the project is ready for a worker, one line per check")
+    doctor_cmd.add_argument("--quick", action="store_true", help="skip the regression and gate commands")
     run = sub.add_parser("run", help="run tasks one after another")
     run.add_argument("tasks", nargs="+")
     run.add_argument("--base", help="commit every attempt starts from; default: the main checkout's current commit")
@@ -1838,7 +1842,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     root = args.project.resolve()
-    # `setup` imports this module, so they are imported only here.
+    # `setup` and `doctor` import this module, so they are imported only here.
     if args.cmd == "sync":
         from lw import setup
 
@@ -1849,6 +1853,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("\n".join(lines))
         return 1 if args.check and changed else 0
+    if args.cmd == "doctor":
+        from lw import doctor
+
+        return doctor.run(root, args.quick)
     project = load_project(root)
     if args.cmd == "plan":
         return plan.run(project.root, project.lw, args.plan_cmd)

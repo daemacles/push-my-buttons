@@ -451,6 +451,21 @@ class KataTracker(FileTracker):
         offered = {_task_of(issue) for issue in self._json(*args)["issues"]}
         return [entry for entry in self.tasks(base) if entry.id in offered]
 
+    def count_tickets(self) -> int:
+        """Counts the project's tickets, to show that Kata answers.
+
+        Unlike the other calls it does not bind the checkout, so it changes
+        nothing in the project directory. A project that was never bound makes
+        Kata report an error.
+
+        Returns:
+            The number of tickets of the Kata project, open or closed.
+
+        Raises:
+            TrackerError: Kata is not installed, or a command failed.
+        """
+        return len(self._json("list", "--status", "all", "--limit", "0")["issues"])
+
     def claim(self, task_id: str) -> None:
         """Takes the task's ticket as owned, so that Kata no longer offers it.
 
