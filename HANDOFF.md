@@ -1,124 +1,144 @@
 # Hand-off: PushMyButtons, the local-worker system
 
-Written 2026-11-27 for a new orchestrator chat with no earlier context. It replaces the hand-off of 2026-11-25.
+Written 2026-11-27, late evening, for a new orchestrator chat with no earlier context. It replaces the hand-off written that afternoon.
 
 ## What this work is for
 
-**The purpose is the system, not the sample project.** Jim is building a reusable system in which Claude cloud models work with local LLMs on his machine. Its codename is PushMyButtons, and `SPEC-local-worker.md` is its spec. It is complete when the planning and tracking requirements PLAN-1 to PLAN-5 of the spec are met, on top of what is already built.
+**The purpose is the system, not the sample project.** Jim is building a reusable system in which Claude cloud models work with local LLMs on his machine. Its codename is PushMyButtons, and `SPEC-local-worker.md` is its spec. Every requirement of the spec is now built. What is missing is proof on real work, and the decision on which models do the work.
 
-**turtle is a toy.** The project in `turtle/` is an end-to-end example to exercise the system while it is built: a Rust terminal engine for 2D grid worlds scripted in embedded Lua, with milestones 1 to 5 of 6 built and on its `main`. Its value is what it shows about the system: where workers fail, what the checks miss, what the orchestrator has to do by hand. Jim has a reference implementation of turtle and will measure this build against it once the local-worker system is complete.
+**turtle is a toy.** `test-projects/turtle-1` is the first build of a Rust terminal engine for 2D grid worlds scripted in Lua. Its six milestones are done and on its `main`, and Jim ran its whole acceptance checklist by hand. It is frozen: Jim said on 2026-11-27 that nothing in it is to change for now. Its value is its records: 127 attempts and 33 reviews that say where workers fail and what the checks miss.
 
-**The order of work.** First turtle's milestone 6. Then the review of routing and models that Jim asked for (spec OI-11), and PLAN-1 to PLAN-5, which are the next phase. Do not put any PLAN work into the plan of a turtle milestone; the spec says "do not build yet" and means after turtle. Until then you do the planning by hand in the light form turtle already uses: `MILESTONES.md`, `DECISIONS.md` and task files.
+**The order of work, set by Jim:**
+1. The review of routing and the choice of models, spec OI-11. This is your task.
+2. The first project built again as `test-projects/turtle-2`, with everything built since: Kata for task state, the plan files, the trace check, triage, set-up by `lw sync`. It is the proof on real work of PLAN-1 to PLAN-5, and local workers come back with it.
+3. Jim's comparison of the build with his reference implementation. That is his to do.
 
 ## Your job
 
-You are the orchestrator of the system. For turtle you plan, write tasks and acceptance tests, run the supervisor, review passed work, merge it to an integration branch, and take over what workers fail; local workers do the routine coding. What a milestone shows about the system you record (`MEASUREMENTS.md`, the review log) and report to Jim with proposals (META-1). A supervisor change he approves is made with a scripted test.
+You are the orchestrator. Your task is the review of routing and models. Its result is a recommendation Jim can decide from, with the evidence behind each point, before turtle-2 starts.
 
-**Next: milestone 6 of turtle, acceptance and measurements.**
+**Plan first** (HOW-1): show Jim a plan of under one page and wait for his go-ahead.
 
-**Jim's budget for this model is limited by the week.** Spend it on the core of the system. Keep turns short, do not start work he has not asked for, and say in one line what else you could do, then wait for his yes.
+**Jim's budget for this model is limited by the week.** Keep turns short and tool calls few. Do what the task in hand needs, say in one line what else you could do, and wait for his yes.
+
+## What OI-11 asks
+
+The spec's words are in section 8. The questions:
+
+- **Which model each route serves.** Jim's reading on 2026-11-26: the evidence is weak for keeping Qwen3.6-35B-A3B as the fast model.
+- **The order of the routes.** Today `fast`, `local`, `sonnet`, the orchestrator, Jim.
+- **Whether the large model's review of a pass becomes a fixed step** (ROLE-5).
+- **The fast route's time limit.** It still has the 4 hours of an unmeasured route, though its passes took 2 to 81 minutes.
+- **The runtime.** Jim asked on 2026-11-27 for a trial of the llama.cpp build that Unsloth's model pages use, for example https://unsloth.ai/docs/models/inkling-2-mini#run-inkling-2-mini-in-llama-cpp, in place of or beside Strata. It also bears on Strata's loop recovery, which was switched on once and never fired.
+- **How reviewing compares with composing.** In milestone 5 the reference solutions and wrong-solution checks cost the orchestrator more than writing the two worlds would have. Jim asked for that balance to be part of this review.
+
+**The evidence there is.** The block "First project, milestone 6" in `MEASUREMENTS.md` has first-pass yield by route and kind of task, time, and escaped defects by route. In short, all small samples:
+
+| | Fast model | Large model |
+| --- | --- | --- |
+| First attempts passed, all 27 tasks | 13 of 21 | 8 of 14 |
+| First attempts passed, milestones 3 to 5 | 4 of 8 | 7 of 10 |
+| Defects review found in its merged work | 29 in 14 tasks | 12 in 10 tasks |
+| Median time of a passing attempt | 11 minutes | 27 minutes |
+| Defects reported as a reviewer, of 18 | 1 | 13 |
+
+`PERMUTATIONS.md` has one row per model and layout tried and the list still to test (OI-8). `docs/RETROSPECTIVE.md` has the earlier orchestrator's reading of each model. `runs/m6-scratch/tables.py` recomputes the tables from turtle-1's records; its path to the records predates the move and needs `test-projects/turtle-1`.
+
+**Three things changed on 2026-11-27 and have never run a task.** Any new figure for the fast route mixes them:
+- Both servers run at temperature 0.6, by Jim's instruction. Milestones 3 to 5 ran at 0.1. The large model has not run a task at 0.6; the fast model ran three, with Strata's loop recovery on.
+- The fast server holds 122,880 tokens, up from 98,304, and its workers are told 112,000, up from 90,000. Jim wants workers to compact their conversations near 80,000 tokens and not near 55,000. Where they compact now is an estimate, and the speed of long turns at this size is not measured; at 131,072 it fell to 9 to 10 tokens a second.
+
+**Two limits on how you can measure. Put both to Jim in your plan.**
+- Jim said on 2026-11-27: no local workers until the new parts are tested on turtle-2. He then asked for this review before turtle-2. So a measurement run on a local model needs his word first.
+- turtle-1 is frozen, and a run there writes into its `.lw/`. If he allows runs, say where they would happen: a copy of turtle-1 made for the purpose is the likely answer, with the two benchmark tasks `t10-bridge` and `t11-session` that earlier comparisons used.
+
+A review from the existing records alone is possible and costs nothing on the machine. Say what it can and cannot settle.
+
+**What is not measured and bears on routing:**
+- What Claude workers cost against Jim's plan (OI-6). On 2026-11-27 four Sonnet subagents built the planning phase: 735,171 tokens and 37 minutes together, as the session reported them.
+- What the orchestrator itself costs per task, for writing tests and for review.
 
 ## Read first, in this order
 
-1. `SPEC-local-worker.md` (draft 25). It governs how you work. Section 0 and the SAFE, SEP, CHK and DOC rules all apply. Section 2 has the serving layout with the commands to start, check and stop a model server. Appendix A is the system as built; A.4 is how the supervisor runs a task and A.6 the settings a Rust project needs.
-2. `docs/RETROSPECTIVE.md`, what was tried in the first three milestones and the lessons, and `docs/TESTING.md`, how the acceptance tests are made, every defect that passed them in milestones 4 and 5, and what changed as a result. `WORK_QUEUE.md` lists what is open.
-3. `turtle/SPEC.md` (the project's requirements; the same text as `TURTLE_SPEC.md`), `turtle/MILESTONES.md` and `turtle/DECISIONS.md`.
-4. `AGENTS.md` and `docs/COMMENTING.md`. The commenting standard applies to everything, including what workers write and this repository's Python.
-5. `turtle/.lw/project.toml` and `turtle/.lw/rules.md`: the supervisor settings and the rules every worker is given. A recent task such as `turtle/.lw/tasks/t27-world-play.toml` with its `.files/` directory shows the form of a task.
+1. `SPEC-local-worker.md` (draft 38). Section 0 and the SAFE, SEP, CHK and DOC rules all apply. Section 2 has the serving layout and the commands to start, check and stop a model server. Section 8 has the open issues. Appendix A is the system as built.
+2. `README.md`: how to do the usual things, command by command.
+3. `MEASUREMENTS.md`: the block of milestone 6, then the blocks of 2026-11-27 after it. `PERMUTATIONS.md`.
+4. `docs/RETROSPECTIVE.md` and `docs/TESTING.md`.
+5. `WORK_QUEUE.md`.
+6. `AGENTS.md` and `docs/COMMENTING.md`, before you write any code or comment.
 
 This file does not repeat the architecture; Jim wants it kept in Appendix A alone.
 
 ## Rules that are easy to miss
 
-- **Review corrects, it does not improve.** At review, change a worker's code only where it breaks a stated point of the task. Looks and taste are Jim's to judge in his own test, and a point the task left under-defined is not the worker's defect: tell Jim, or fix the task text. He said so on 2026-11-27 after the orchestrator restyled passing work unasked.
-- **Keep `WORK_QUEUE.md` current**, with the time from `date`: one line per open task, nothing finished.
-- **Plan first** (HOW-1). Show Jim a short plan for the milestone and wait for his go-ahead. His go-ahead covers the milestone's downloads that need no `sudo` and its commits on branches other than `main`.
-- **Nothing lands on a `main` branch without Jim's approval** (SAFE-7). Work is merged to `integration`. Jim approves each milestone's merge.
+- **Off limits.** Do not open, search, quote or summarise `TURTLE_P3V1_ABI.md`, or any turtle specification or implementation outside `test-projects/`, with any tool or subagent. `TURTLE_SPEC.md` at the top level is such a file; `test-projects/turtle-1/SPEC.md` is its working copy and may be read. A worker transcript that shows the first file was read is a failed attempt to report to Jim. After a run, search the tool inputs of its transcripts for the file's name, and only the tool inputs.
+- **Merges.** SAFE-7 is relaxed since 2026-11-27: you may merge completed integration work to a `main` branch without asking, and you tell Jim what you merged. Completed means every task passed and was reviewed, the defects are corrected, and the tests and gates pass.
+- **The outer repository has `main` checked out.** Jim switched to it. Look at the branch before you commit. So far each commit went to `main` and `integration` was moved to match.
+- **Pushing is Jim's.** The remote `origin` is his GitHub repository. `main` was 28 commits ahead of it when this was written. Do not push unless he asks.
 - **No `sudo` without asking** (SAFE-6).
-- **Keep your own session on Anthropic** (SEP-1). Never export `ANTHROPIC_BASE_URL` yourself; the supervisor sets it only for a worker's process.
-- **Do not read `TURTLE_P3V1_ABI.md`.** Jim has put it off limits: it belongs to a later step, and the engine must be designed from `TURTLE_SPEC.md` alone. Do not open it, search it, quote it or summarise it, with any tool, and do not let a subagent do so. Do not look for or read any other turtle specification file, on this machine or elsewhere. Workers can read the whole file system and the rule is enforced by words only, so every task must name this file as off limits (the rules file does), and a worker transcript that shows it was read is a failed attempt to report to Jim. After each milestone, search the tool inputs of its transcripts for the file's name. Search only the tool inputs: a tool result could contain the file.
-- **Write only where SAFE-1 allows.** Check free space before any download and move unused models to cold storage first (STO-2). Downloads go one at a time.
-- **Explain as you go** (HOW-3 to HOW-5): define terms, give exact steps for Kubuntu when Jim must do something, and keep measured figures apart from estimates. Jim uses the written documents as his record, so put anything that matters in a file, not only in the chat.
-- **Use Claude worker routes sparingly and record each use.** What they cost against the plan is not measured (OI-6).
-- **Report on working conditions at each milestone** (META-1), and never change a rule yourself.
-- **Keep the spec clean** (DOC-0). The spec holds present facts, requirements and open issues. A new measurement is a dated block at the end of `MEASUREMENTS.md`; a new or tested model permutation is a row in `PERMUTATIONS.md`. A change to the system updates Appendix A and its "Last updated" line, with the time taken from `date`.
-- **This file is rewritten only when Jim says he is moving to a new chat.** `docs/RETROSPECTIVE.md` is Jim's record to re-read; ask him before changing what it says, and offer an addition at each milestone.
+- **Flag, do not fix.** A problem in the supervisor, the spec or the rules goes to Jim with a proposed change. Build it when he says yes, with a scripted test.
+- **The supervisor's own code is built by Claude alone.** By Jim's decision of 2026-11-27, you write the brief and review, and a Sonnet subagent of your session does the coding in a git worktree of its own. No local worker runs on this repository. The reason is measured: a worker's sandbox cannot start a sandbox, so 36 of the supervisor's tests fail inside it.
+- **Review corrects, it does not improve.** Change another's code only where it breaks a stated point. Looks and taste are Jim's to judge, and a point a task left under-defined is not the worker's defect.
+- **Keep `WORK_QUEUE.md` current**, with the time from `date`.
+- **Keep the README true** (DOC-4): work that adds something a person can use adds it to `README.md` in the same piece of work.
+- **Keep the spec clean** (DOC-0). A measurement is a dated block at the end of `MEASUREMENTS.md`; a model permutation is a row in `PERMUTATIONS.md`. A change to the system updates Appendix A and its "Last updated" line.
+- **Keep your own session on Anthropic** (SEP-1). Never export `ANTHROPIC_BASE_URL` yourself.
+- **Kata needs `KATA_HOME=/mnt/win_f/llms/kata`** on every command. Without it Kata writes `~/.kata`, which is outside SAFE-1. Inside a sandbox it also needs `XDG_RUNTIME_DIR` under `/tmp`.
+- **Write only where SAFE-1 allows.** Check free space before any download; the models drive was 96% full on 2026-11-27. Downloads go one at a time, and unused models move to cold storage first (STO-2).
+- **Use Claude worker routes and subagents sparingly and record each use** with its token count.
+- **Report on working conditions** at each milestone report (META-1), and never change a rule yourself.
+- **This file is rewritten only when Jim says he is moving to a new chat.** `docs/RETROSPECTIVE.md` is Jim's record; ask before changing it.
 - **Commit messages** end with the `Co-Authored-By` line the session gives you.
-- **Process hygiene.** Do not use `pkill -f` or `pgrep -f` with a pattern that matches your own command line; use explicit process ids, `pgrep -x` or `ss -ltnp`. The shell is zsh.
 
-## State on 2026-11-27
+## Mistakes the last chat made, so that you do not
 
-- **Model servers:** both running. Fast model on port 8082 with a 98,304-token context, large model on port 8080, both at temperature 0.1. Check with `curl -s localhost:PORT/v1/models`. Details and commands: spec section 2.
-- **turtle:** milestones 1 to 5 are on `main`, merged on 2026-11-27 with Jim's approval; `integration` is level with it. 378 tests and `sh scripts/gate.sh` pass. `cargo run --locked` plays the default world `world.lua`; `examples/life.lua` and `examples/simple_room.lua` are the other two; `--steps N` runs without a terminal.
-- **One stale fact in the spec:** section 2 still says milestones 4 and 5 are on `integration` and wait for approval. Correct it with the next update of facts, and show Jim the diff before you commit it, as for every change to section 2 and Appendix A.1.
-- **Jim has not ticked** `turtle/SPEC.md` section 6 A, the first two boxes of B, or D. The steps for B and D are in `turtle/MILESTONES.md` under "M4 exit test" and "M5 exit test". Milestone 6 is where he runs all of section 6.
-- **Outer repository:** on branch `integration`, clean. Its `main` is far behind; Jim has not been asked to merge it.
-- **Supervisor:** 45 tests pass with `python3 -m pytest -q tests`. Its doc gate is `/mnt/win_f/llms/build-bench/target/release/ruff check .`. New on 2026-11-27: a worker whose thinking reaches the server's cap in two replies in a row is stopped (`thinking_cap_tokens` in a project's `[bounds]`), and a stopped attempt keeps its token counts.
-- **Routes in `turtle/.lw/project.toml`:** `fast`; `local`, the large model with a 60-minute limit, for coding; `local-review`, the same model with a two-hour limit, for review tasks under ROLE-5. A review task run on `local` ends with no report.
-- **Records:** 127 attempts and 33 reviews, 24 of them with a defect that passed every check. `MEASUREMENTS.md` has one dated block per milestone.
-- **Power log:** `bin/powerlog.py` is running and writes `runs/power/2026-11-26.csv`. It may no longer be running when you start; start one for the day before a run: `python3 bin/powerlog.py runs/power/<date>.csv 2`, in the background. Cost per attempt: `python3 bin/power_cost.py runs/power/<date>.csv turtle/.lw/records/attempts.jsonl <date>`.
-- **Scratch files** of milestone 5, git-ignored and kept: `runs/m5-scratch/`, with the orchestrator's reference worlds, the wrong-solution lists, `make_review_task.py`, `loops.py` and `input_search.py`. Workers must not be pointed at it.
-- **Lua 5.4** is installed at `/usr/bin/lua5.4` since 2026-11-27, for workers that want to try Lua outside the engine.
+- **A script emptied two files.** `open(p, 'w').write(f(open(p).read()))` truncates the file before it is read. Read first, check the length, then write.
+- **`pgrep -f` matched its own shell.** Use `pgrep -x NAME` or an explicit process id. Never `pkill -f`.
+- **zsh ate a variable.** `$B:lw/x.py` applies a modifier; write `${B}:lw/x.py`. `git rev-parse --short A B` fails; ask for one revision at a time.
+- **A commit went to the wrong branch** because the checkout had changed. Look first.
+- **A required file was not read** before writing comments. `docs/COMMENTING.md` comes first.
+- **A subagent's worktree started from an old commit.** Tell each one to run `git merge --ff-only main` first.
 
-## Milestone 6
+## State on 2026-11-27, 22:35 PST
 
-Exit criteria, from `turtle/MILESTONES.md`: Jim runs all of `SPEC.md` section 6. A report gives first-pass yield by route and kind of task, and the defects found after a task passed. Jim approves the merge to `main`.
+- **Model servers:** both loaded, both at temperature 0.6, top_p 0.95, reasoning effort high.
+  - Fast model on port 8082: context 122,880, top_k 20, config `serving/strata-qwen36-4090-120k.json`.
+  - Large model on port 8080: context 131,072, top_k 30, config `serving/strata-q8-ada.json`.
+  - Each was started detached from Strata's `terminal` directory; output goes to `runs/servers/PORT.out`. Check with `curl -s localhost:PORT/v1/models` and `curl -s localhost:PORT/settings`.
+- **The supervisor:** 256 tests pass with `python3 -m pytest -q tests`, run outside any sandbox; about 85 seconds. The doc gate is `/mnt/win_f/llms/build-bench/target/release/ruff check .`.
+- **Built on 2026-11-27,** all scripted and tried by hand on throwaway projects, none used on real work:
+  - a task's purpose in every attempt record, and a kind on every recorded defect;
+  - task state read from the supervisor's files, `needs` between tasks, `lw queue`, `lw ready`;
+  - Kata as a second place for task state, `lw tickets`;
+  - plan files with `lw plan check` and `lw plan render`; `lw trace`; `lw triage`;
+  - set-up by `lw sync --template NAME`, which can be run again to bring a project up to date, and `lw doctor`;
+  - a gate is not run when no sandbox starts, and a baseline that names no failing test is not recorded.
+- **Outer repository:** `main` and `integration` level; spec draft 38. Untracked: `.claude/worktrees/`, four subagent working copies that can be removed with `git worktree remove`.
+- **`test-projects/turtle-1`:** frozen, `main` and `integration` level at `9ada5c0`, 378 tests. Its routes require temperature 0.6 and its fast route is told 112,000 tokens. Its `.lw/` has no template files, which is fine: it loads as before.
+- **This repository's own `.lw/`:** set up as a project on 2026-11-27 and not used. No task is in it.
+- **Kata:** database at `/mnt/win_f/llms/kata`. It holds one throwaway project, `pmb-kata-eval`, with ten sample tickets that the README uses as its example. No daemon was left running.
+- **Power log:** `bin/powerlog.py` is running and writes `runs/power/2026-11-26.csv`. Start one for the day before a measurement run: `python3 bin/powerlog.py runs/power/<date>.csv 2`, detached.
+- **Records of turtle-1:** `test-projects/turtle-1/.lw/records/`. The transcript paths inside the attempt records still say `turtle/`.
 
-It is mostly a report, and most of its figures exist already:
-- `lw reviews` prints every review with its defects. `turtle/.lw/records/attempts.jsonl` has every attempt with route, kind, result, time and tokens. `MEASUREMENTS.md` has the per-milestone blocks.
-- First-pass yield by route and kind of task is not yet computed in one table. Leave out the measurement runs of milestone 4, whose task names end in `-t06` or `-t1`, and the review tasks, whose names begin with `rz`, or show them apart.
-- For Jim's run of section 6, put the steps for every box in one place. Sections B and D have steps already. Section F is his own judgement; offer facts for it, not opinions.
+## For turtle-2, when Jim says so
 
-Decisions to put to Jim in your plan:
-- **Whether milestone 6 needs any worker task at all.** No code is known to be missing. A known gap in turtle's tests and a known input fault are listed in `WORK_QUEUE.md` and `turtle/DECISIONS.md`; both were left by his decision or with his knowledge.
-- **What the report should let him decide.** The open questions it feeds are OI-9, when merges may go without his approval, and OI-11, routing and the choice of models. His reading so far: the evidence is weak for keeping the present fast model.
-- **The `turtle2` rerun with Kata.** He asked on 2026-11-23 to be reminded at milestone 6: the same project built again in a fresh `turtle2` folder with task state in Kata, compared with this build. Kata's database defaults to `~/.kata`, which he has not approved as a write path. Keep `turtle/.lw/records/` and the outcomes intact for it.
+Not your task now; noted so that the routing review can serve it.
 
-What milestone 5 showed, in short, so that the report does not have to rediscover it:
-- The fast model passed two of three tasks at the first attempt and looped on the third; the large model passed that one at its second attempt.
-- Three wrong behaviours passed every supplied test although each task's tests had first caught 27 to 76 deliberately wrong solutions. `docs/TESTING.md` sections 3.6, 3.7, 4 and 5 give the reasons.
-- The reference solutions and wrong-solution checks cost the orchestrator more than writing the two worlds itself would have. Jim asked how reviewing compares with composing; that balance belongs in the routing review.
-
-## Running the supervisor
-
-From `turtle/`:
-
-```bash
-../bin/lw run <task>            # one task; exit 0 only if it passed
-../bin/lw status                # one line per task
-../bin/lw reviews               # the review log and the escaped-defect count
-../bin/lw review <task> accept --defect "..." --note "..."
-../bin/lw reference             # rebuild the library documentation after a dependency changes
-```
-
-- **Two workers at once.** Jim wants one task on each local model at the same time. Start two `lw run` processes, each with its own task, as background commands; give each task a `routes` order that starts on a different model. An attempt waits by itself when its server is busy.
-- **Watching a worker:** `python3 bin/lw_follow.py turtle --task <task>` prints its thinking and tool calls as they are written, with the speed of each turn. Jim runs this in his own terminal.
-- **Stopping a run by hand** now leaves an outcome with the state `interrupted`; finish the work yourself if you choose and record it with `lw review <task> accept --takeover <commit>`.
-- **After the fast model passes:** generate a review task for the large model from `turtle/`, `python3 ../runs/m5-scratch/make_review_task.py rz local-review <TASK> <FILES> <TESTS>`, and run it with `--base` at the passing commit. Write your own review before you read its `REVIEW.md`, and check each defect it reports.
-- **After a pass:** read the branch's diff against the task's goal, fix what breaks a stated point, merge to `integration`, and record the verdict with every defect (CHK-7), with a note of which ones the large model's review reported. More than half of the passed tasks so far needed a fix.
-
-## Before you start a task: the checklist that came out of milestones 2 to 5
-
-1. One file per task where possible, with the public interface written out in the task text.
-2. Write the acceptance tests yourself and write a reference solution to check them. Lint the tests with the project gate. Make sure each check can be met by a correct solution; set any size or time threshold from the best solution you can state.
-3. Search the existing tests for behaviour the task changes and name them in the task text (CHK-10).
-4. Name the library documentation the worker will need, and rebuild it with `lw reference` if a dependency changed.
-5. Check `curl -s localhost:PORT/settings` shows temperature 0.1; the supervisor refuses the attempt otherwise.
-6. Time limits in `[bounds.routes.*]` come from measured passing runs. A route with no result yet starts at 4 hours, 1 hour without output, and one attempt.
-7. When an attempt fails, check your test, your limit and the settings before you conclude the model cannot do the task.
-8. Break your reference one way at a time and see a test of that same point fail, as `docs/TESTING.md` section 5 describes. Build the reference for a later task on the merged code.
-9. Never run `cargo fmt` over the repository. It has no formatting convention, and a full run rewrites supplied test files and two dozen others.
+- It goes in `test-projects/turtle-2`, set up with `lw sync --template rust`, with `tracker = "kata"`, plan files, a traced first milestone and the loop of the README's last section. It is that loop's first run from end to end.
+- Local workers return there. Before the first run: `lw doctor`.
+- Decided by Jim for the toy: a good reload deletes the last-good copy of a script; world "quality" does not matter; symbolic links are out of scope; a key typed during a resize is left as it is.
+- The first task on the fast route will show where workers compact and how fast long turns are at the new context.
+- `WORK_QUEUE.md` gets its queue markers then, and `lw queue --write` fills them.
 
 ## Open with Jim
 
-- **Boxes in `turtle/SPEC.md` section 6** are Jim's to tick after he has tested by hand; the orchestrator does not tick them.
-- **Wall power (OI-10).** A smart plug is on the machine since 2026-11-26. Its energy and power sensors in Home Assistant are not enabled; do not pursue it until Jim says they are.
-- **The open issues** in spec section 8, among them when merges may go without his approval (OI-9) and routing and the choice of models (OI-11), which he wants looked at in depth after turtle's milestones.
-- **Two proposals he has not answered:** whether a good reload deletes the last-good copy of a script, and raising the point where workers compact their conversations.
-- **`t17-term` has no review record.** Its run was stopped by hand before the supervisor could record that; its two review defects are described in `MEASUREMENTS.md` and the commit history.
-- **Measuring turtle against Jim's reference implementation** comes after the system is complete, and is Jim's to do. Do not look for that implementation; the off-limits rule above stands.
+- **OI-11**, your task.
+- **Whole-PC power (OI-10):** low priority by his word. Bring it up when he asks what to do next and nothing presses. It waits for the energy and power sensors in Home Assistant.
+- **Other open issues** in spec section 8: the monitors on the RTX 4090 (OI-5), the cost of Claude workers (OI-6), the fast model's context (OI-7), other models (OI-8).
+- **`t17-term` of turtle-1 has no review record,** so `lw queue` there lists it as ready. It was finished by an earlier orchestrator and is merged.
+- **The cause of one empty baseline on 2026-11-27 is not proved.** The supervisor now refuses the state it led to (`MEASUREMENTS.md`).
 - **Deliverable 6,** the concurrency sweep beyond two workers, is not started.
 
 ## First step
 
-Read the files above. Check both servers and the two test suites. Then give Jim a short plan for milestone 6: the decisions listed above with your recommendation for each, what the report will contain, and the steps he will run by hand. Wait for his go-ahead.
+Read the files above. Check both servers and the supervisor's tests. Then give Jim a plan of under one page for the review of routing and models: what the records can settle without a run, which measurements you propose and where they would run, what each would cost in machine hours, and the decisions you will bring him. Wait for his go-ahead.
