@@ -63,6 +63,7 @@
 
 ## Decisions, approved by Jim on 2026-11-27 with the plan
 
+0. **Changed by Jim on 2026-11-27, after decision 1 met a limit:** no local worker builds these steps. A worker's sandbox cannot start a sandbox, so most of the supervisor's tests fail inside it (`MEASUREMENTS.md`). The orchestrator writes each step's brief and reviews the result, and a Sonnet subagent of its session does the coding in a working copy of its own. Local workers come back with `test-projects/turtle-2`. Decision 1 below is kept as the record of what was first approved.
 1. **Who writes these steps.** Recommended: the orchestrator writes step 0; from 4b on the steps are tasks for the local workers, with this repository set up as a project of its own by `lw init`. It is scenario S2, an existing repository, on real work, and it spends local time in place of the Fable budget. The cost: acceptance tests for each step are still the orchestrator's to write, and a worker changes the program that checks it, so the run uses the supervisor of the last merged commit.
 2. **Kata's database** at `/mnt/win_f/llms/kata` through `KATA_HOME`, not `~/.kata`.
 3. **Task files stay the definition and Kata holds state**, not the other way round.
