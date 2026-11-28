@@ -4,14 +4,14 @@ A system in which a Claude Code session, the *orchestrator*, plans and reviews s
 
 This file says how to do the usual things. It grows with the system: each step of `docs/PLAN-PHASE-STEPS.md` adds its commands here. What the system must do is in `SPEC-local-worker.md`; how it is built is that file's Appendix A.
 
-A *project* below is a git repository that has a `.lw/` directory, such as `turtle/`. Run the `lw` commands from the project's directory, or from anywhere with `bin/lw --project DIR ...`.
+A *project* below is a git repository that has a `.lw/` directory, such as `test-projects/turtle-1/`. Run the `lw` commands from the project's directory, or from anywhere with `bin/lw --project DIR ...`.
 
 ## See what is going on
 
 **Which tasks are in flight and which are queued**
 
 ```bash
-cd ~/programming/push-my-buttons/turtle
+cd ~/programming/push-my-buttons/test-projects/turtle-1
 ```
 
 ```bash
@@ -40,7 +40,7 @@ Work that is not a task of a project, such as a decision that waits for you, is 
 **Watch a worker think**
 
 ```bash
-python3 ~/programming/push-my-buttons/bin/lw_follow.py ~/programming/push-my-buttons/turtle --task TASK
+python3 ~/programming/push-my-buttons/bin/lw_follow.py ~/programming/push-my-buttons/test-projects/turtle-1 --task TASK
 ```
 
 It prints the worker's thinking, tool calls and results as they are written, with the speed of each turn. It only reads.
@@ -81,9 +81,39 @@ curl -s localhost:8080/v1/models
 
 Port 8082 is the fast model and 8080 the large one. A loaded model shows `"status": {"value": "loaded"}`. `curl -s localhost:PORT/settings` shows the sampling settings. Starting and stopping a server: `SPEC-local-worker.md`, section 2.
 
-**Inspect Kata for the project's tickets**
+**Inspect Kata for a project's tickets**
 
-Not yet. No project is bound to Kata today, so it holds no ticket of this system. Step 4a of the plan evaluates Kata and step 4b lets a project keep its task state there; the commands to list and open tickets are written here in that step, once they have been run.
+Kata is an issue tracker with a command line. Its database for this system is at `/mnt/win_f/llms/kata`, not in your home directory, so every shell that uses it needs this first:
+
+```bash
+export KATA_HOME=/mnt/win_f/llms/kata
+```
+
+Without it Kata reads and writes `~/.kata`, which this system does not use.
+
+No real project keeps its tasks in Kata yet; that comes with step 4b of the plan. What is there now is the throwaway project of the evaluation, `pmb-kata-eval`, with ten sample tickets. These commands were run on it on 2026-11-27:
+
+```bash
+kata list --project pmb-kata-eval
+```
+
+```bash
+kata ready --project pmb-kata-eval
+```
+
+```bash
+kata list --project pmb-kata-eval --label needs-review
+```
+
+```bash
+kata show --project pmb-kata-eval rtda
+```
+
+`list` shows the open tickets with owner and labels, and `--status closed` the finished ones. `ready` shows the open tickets that no open ticket blocks. `show` prints one ticket with its comments; `rtda` is a ticket's short name, as `list` prints it. Inside a directory that is bound to a project, which has a `.kata.toml`, the `--project` part is not needed.
+
+Kata also has `kata tui`, a browser in the terminal, and `kata ui`, a web page. Neither has been tried here yet.
+
+The first Kata command starts a small background program, the daemon, which stays until `kata daemon stop`.
 
 ## Run a task
 

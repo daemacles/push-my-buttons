@@ -466,3 +466,26 @@ Nothing else held the work back. No worker ran, so there is nothing to report fr
 - Measured after the restart, both loaded within 200 s: port 8082 shows the fast model at a context of 122,880 with temperature 0.6, top_p 0.95, top_k 20, reasoning effort high; port 8080 shows the large model at 131,072 with temperature 0.6, top_p 0.95, top_k 30, reasoning effort high. The cards hold 23,579, 19,496 and 19,640 MiB.
 - What is known of 0.6 from earlier blocks: the fast model ran three tasks of milestone 4 at 0.6, passed two at its first attempt and repeated itself in long thinking in one of the three, against 11 of 14 attempts at 0.1. That run had Strata's loop recovery switched on, which never fired; the present config does not switch it on. The large model has not run at 0.6.
 - The fast route now differs from milestones 3 to 5 in three things at once: temperature, the server's context and the context a worker is told. A change in its yield cannot be put down to one of them.
+
+## Kata evaluated as the issue tracker of PLAN-4 (2026-11-27)
+
+Step 4a of `docs/PLAN-PHASE-STEPS.md`. Kata v0.23.0, commit dab18320, with `KATA_HOME=/mnt/win_f/llms/kata` and `KATA_AUTHOR=lw-supervisor`, on a throwaway git repository bound as the project `pmb-kata-eval`. Every command was run by the orchestrator from a shell; the supervisor does not call Kata yet. `~/.kata` was not written: its newest file is still of 2026-11-20.
+
+| Check | Result |
+| --- | --- |
+| Bind a project | `kata init --project pmb-kata-eval` wrote `.kata.toml` in 0.23 s and started the daemon by itself. |
+| Ten tasks, two of them blocked: k03 by k01, k07 by k03 | Created with `kata create --blocked-by`. `kata ready` listed the eight others and neither blocked one. After k01 was closed it listed k03 and still not k07. |
+| The same task created twice | With the same `--idempotency-key` the second `create` returned the first ticket, `reused=true`. |
+| A task taken up | `kata claim` set the owner. `kata ready --unowned` then left the ticket out. A claim by a second actor was refused with exit status 5. |
+| A pass | `kata close --done` was refused without a message of 40 characters and again without evidence, each with exit status 3. With `--test "<the acceptance command>"` it closed the ticket. |
+| A hand-off | `kata label add <ref> needs-review --comment "<the failed check>"` kept the ticket open; `kata list --label needs-review` finds it and `kata ready --no-label needs-review` hides it. |
+| The daemon killed with SIGKILL while a ticket was claimed | The next command started a new daemon in 0.16 s. The ticket was still open and owned, the closed ticket still closed, and the same actor's second `claim` succeeded with `changed=false`. |
+| A link from a ticket to its task file | `--meta lw.task=<task>` is stored and comes back in `kata show --json` under `issue.metadata`. |
+
+- Speed and size: a command took 0.05 to 0.23 s. The database directory was 2.5 MB after ten tickets.
+- What the evaluation changes in step 4b. Kata hides a blocked ticket only until its blocker is closed. The supervisor's rule since step 0 is that work may build on a task only when that task's accepted work is merged. So a ticket must be closed at the merge and not at the pass: a pass and an accepted review are labels on an open ticket, and the close carries the merged commit as its evidence.
+- `kata ready` lists the most recently updated first, not in the order of the tasks; `kata next` goes by priority. The supervisor will take the set from Kata and not the order.
+- Every Kata command that runs without `KATA_HOME` uses `~/.kata`. The supervisor must set the variable for each call, and a person has to export it; `README.md` says so.
+- Not tried: two supervisor runs claiming at once, `kata wait`, hooks, the terminal browser `kata tui` and the web page `kata ui`.
+- Left behind: the project `pmb-kata-eval` with its ten tickets stays in the database as the example the README uses. The daemon was stopped with `kata daemon stop`.
+- Recommendation: build step 4b. Kata did everything the loop needs of a tracker, refused a close without evidence, and lost nothing when its daemon was killed.
