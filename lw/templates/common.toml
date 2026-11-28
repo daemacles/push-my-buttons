@@ -1,0 +1,109 @@
+# Settings every project gets from the supervisor's templates. This file is
+# the first layer. The kind of project's template comes next and the
+# project's own settings last. A table is merged key by key at every depth;
+# any other value, a list included, replaces the one below it.
+
+# Commands that must not get worse. Each runs in the task's working copy.
+regression = []
+
+# Paths no worker may change, as glob patterns relative to the project root.
+# The .lw directory is always protected.
+protected = []
+
+# Directories outside the working copy that workers and gate commands may
+# also write, such as a build tool's download cache. A leading ~ is the home
+# directory. Example: ["~/.cargo"]
+tool_dirs = []
+
+# Paths workers and gate commands must not read. Inside the sandbox they
+# appear empty, and an attempt whose worker names one in a tool call fails.
+# A relative path is taken from the project root.
+hidden = []
+
+# A file, relative to the project root, whose text is added to every worker's
+# prompt after the template's rules text. Workers do not load the project's
+# own instruction files.
+rules_file = ""
+
+# Commands that build documentation of the project's libraries, run by
+# `lw reference` in the main checkout. Each writes into the directory named by
+# the environment variable LW_REFERENCE_DIR. Workers are told where it is.
+reference = []
+
+# Routes tried in order. "orchestrator" and "jim" are hand-offs, not workers.
+routes = ["local", "sonnet", "orchestrator", "jim"]
+attempts_per_route = 2
+
+# Tools a worker may use without asking.
+allowed_tools = ["Read", "Edit", "Write", "Grep", "Glob", "Bash"]
+
+# A line of gate output that matches this pattern names one failing test.
+fail_line = "^(FAILED|ERROR) "
+
+# Where task state is kept besides the task and outcome files: "files" keeps
+# nothing more, "kata" keeps one ticket per task in the Kata issue tracker.
+# `lw tickets` brings the tickets in line with the files and `lw ready` asks Kata.
+# With "kata", the [kata] table below is required, and belongs in the
+# project's own settings.
+tracker = "files"
+
+# [kata]
+# home = "~/lw-kata"        # the directory passed to Kata as KATA_HOME
+# project = "my-project"    # the Kata project that holds the tickets
+
+[bounds]
+max_turns = 40
+timeout_s = 1800
+# Turns without progress that stop a worker. A turn makes progress when the
+# working copy changed or the worker made a tool call it had not made before.
+stall_turns = 15
+repeat_calls = 3
+# Seconds without any output from a worker that stop it as hung. Zero turns
+# the check off.
+idle_s = 600
+# The serving model's limit on the thinking of one reply, in tokens. A worker
+# whose thinking reaches it in `capped_replies` replies in a row is stopped as
+# looping. Zero turns the check off; set it to the server's own limit.
+thinking_cap_tokens = 0
+capped_replies = 2
+max_changed_lines = 400
+gate_timeout_s = 900
+
+# A route may have its own worker limits, for a model much slower or faster
+# than the others. Any of max_turns, timeout_s, stall_turns, repeat_calls,
+# idle_s, thinking_cap_tokens and capped_replies may be given, and `attempts`
+# in place of attempts_per_route. What a route does not give comes from the
+# values above. Example:
+# [bounds.routes.glm]
+# timeout_s = 5400
+# attempts = 1
+
+[gates]
+# Commands every task must pass, run after the task's own acceptance commands.
+acceptance = []
+
+[routing]
+# A route is skipped for a kind of task when its first-pass yield over its
+# last `window` tasks of that kind is below `min_yield`.
+window = 10
+min_yield = 0.5
+# One passed task in this many is marked for close review.
+close_review_every = 5
+# Extra attempts a route gets when a task's own acceptance commands passed and
+# only a project-wide gate command failed.
+gate_retries = 1
+
+[local]
+base_url = "http://localhost:8080"
+model = "qwen3.8-flash-next-unsloth-q8_0"
+# Size of the server's context in tokens, told to the worker so that it
+# shortens its conversation in time. Without it the launcher's default is used.
+# context_tokens = 120000
+# Server settings an attempt on this route requires. The supervisor reads the
+# server's shared defaults before each attempt and stops the task when one of
+# these differs. Example: expect = { temperature = 0.1 }
+
+# Further locally served models, each usable as a route under its own name:
+# [models.fast]
+# base_url = "http://localhost:8082"
+# model = "qwen3.6-35b-a3b-ud-q4_k_xl"

@@ -1,0 +1,1 @@
+- Run the project's tests and every gate command the task names before you finish, after your last edit. A failing check fails the task.

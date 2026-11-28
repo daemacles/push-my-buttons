@@ -1,0 +1,4 @@
+- Document every item. Every module starts with `//!` documentation that says what the module is for. Every public item, and every private item with side effects or more than a few lines, has a `///` comment: a first sentence in plain words, then the parameters, the return value, and a `# Errors` or `# Panics` section where they apply. Do not restate the code and write no change history into comments.
+- Run `cargo test --locked` before you finish, after your last edit. A failing test fails the task.
+- Run every gate command the task or the project names before you finish, and fix every warning with real documentation or code, not an `allow` attribute.
+- Do not run `cargo fmt` or any other formatter over the project. It reformats the test files the task supplies, and they then fail the protected-path check.

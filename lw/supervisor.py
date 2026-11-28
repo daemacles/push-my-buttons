@@ -9,9 +9,16 @@ a path comparison or a counter.
 
 Each project keeps its supervisor data in a ``.lw`` directory at its root:
 
-    .lw/project.toml          gate commands, protected paths, bounds, routes
-    .lw/rules.md              optional rules given to every worker, when the
-                              settings name it as ``rules_file``
+    .lw/template.common.toml  settings every project gets; written by ``sync``
+    .lw/template.toml         what the project's kind of template adds; written
+                              by ``sync``
+    .lw/rules.template.md     rules given to every worker; written by ``sync``
+    .lw/project.toml          the project's own settings, laid over the two
+                              template files: gate commands, protected paths,
+                              bounds, routes
+    .lw/rules.md              optional rules given to every worker after the
+                              template's, when the settings name it as
+                              ``rules_file``
     .lw/tasks/<id>.toml       one task: goal, allowed paths, acceptance commands,
                               and optionally the tasks it needs; see `tracker`
     .lw/tasks/<id>.files/     optional files laid over the working copy, such
@@ -33,7 +40,7 @@ project's history. Passing work is committed to a branch named after the task
 and is never merged by this program.
 
 Usage:
-    python3 -m lw.supervisor --project DIR init
+    python3 -m lw.supervisor --project DIR sync [--template NAME] [--check]
     python3 -m lw.supervisor --project DIR run [--base REV] [--routes R,R,...] TASK_ID [TASK_ID ...]
     python3 -m lw.supervisor --project DIR review TASK_ID accept|reject [--note TEXT] [--defect "KIND: TEXT" ...]
                                                   [--attempt N | --takeover COMMIT]
@@ -81,119 +88,14 @@ HANDOFF_ROUTES = ("orchestrator", "jim")
 # Claude model aliases accepted as worker routes.
 CLAUDE_ROUTES = ("haiku", "sonnet")
 
-_PROJECT_TEMPLATE = """\
-# Supervisor settings for this project. Workers cannot change this file.
-
-# Commands that must not get worse. Each runs in the task's working copy.
-regression = []
-
-# Paths no worker may change, as glob patterns relative to the project root.
-# The .lw directory is always protected.
-protected = []
-
-# Directories outside the working copy that workers and gate commands may
-# also write, such as a build tool's download cache. A leading ~ is the home
-# directory. Example: ["~/.cargo"]
-tool_dirs = []
-
-# Paths workers and gate commands must not read. Inside the sandbox they
-# appear empty, and an attempt whose worker names one in a tool call fails.
-# A relative path is taken from the project root.
-hidden = []
-
-# A file, relative to the project root, whose text is added to every worker's
-# prompt. Workers do not load the project's own instruction files.
-rules_file = ""
-
-# Commands that build documentation of the project's libraries, run by
-# `lw reference` in the main checkout. Each writes into the directory named by
-# the environment variable LW_REFERENCE_DIR. Workers are told where it is.
-reference = []
-
-# Routes tried in order. "orchestrator" and "jim" are hand-offs, not workers.
-routes = ["local", "sonnet", "orchestrator", "jim"]
-attempts_per_route = 2
-
-# Tools a worker may use without asking.
-allowed_tools = ["Read", "Edit", "Write", "Grep", "Glob", "Bash"]
-
-# A line of gate output that matches this pattern names one failing test.
-fail_line = "^(FAILED|ERROR) "
-
-# Where task state is kept besides the task and outcome files: "files" keeps
-# nothing more, "kata" keeps one ticket per task in the Kata issue tracker.
-# `lw sync` brings the tickets in line with the files and `lw ready` asks Kata.
-# With "kata", the [kata] table below is required.
-tracker = "files"
-
-# [kata]
-# home = "~/lw-kata"        # the directory passed to Kata as KATA_HOME
-# project = "my-project"    # the Kata project that holds the tickets
-
-[bounds]
-max_turns = 40
-timeout_s = 1800
-# Turns without progress that stop a worker. A turn makes progress when the
-# working copy changed or the worker made a tool call it had not made before.
-stall_turns = 15
-repeat_calls = 3
-# Seconds without any output from a worker that stop it as hung. Zero turns
-# the check off.
-idle_s = 600
-# The serving model's limit on the thinking of one reply, in tokens. A worker
-# whose thinking reaches it in `capped_replies` replies in a row is stopped as
-# looping. Zero turns the check off; set it to the server's own limit.
-thinking_cap_tokens = 0
-capped_replies = 2
-max_changed_lines = 400
-gate_timeout_s = 900
-
-# A route may have its own worker limits, for a model much slower or faster
-# than the others. Any of max_turns, timeout_s, stall_turns, repeat_calls,
-# idle_s, thinking_cap_tokens and capped_replies may be given, and `attempts` in place of attempts_per_route. What a
-# route does not give comes from the values above. Example:
-# [bounds.routes.glm]
-# timeout_s = 5400
-# attempts = 1
-
-[gates]
-# Commands every task must pass, run after the task's own acceptance commands.
-acceptance = []
-
-[routing]
-# A route is skipped for a kind of task when its first-pass yield over its
-# last `window` tasks of that kind is below `min_yield`.
-window = 10
-min_yield = 0.5
-# One passed task in this many is marked for close review.
-close_review_every = 5
-# Extra attempts a route gets when a task's own acceptance commands passed and
-# only a project-wide gate command failed.
-gate_retries = 1
-
-[local]
-base_url = "http://localhost:8080"
-model = "qwen3.8-flash-next-unsloth-q8_0"
-# Size of the server's context in tokens, told to the worker so that it
-# shortens its conversation in time. Without it the launcher's default is used.
-# context_tokens = 120000
-# Server settings an attempt on this route requires. The supervisor reads the
-# server's shared defaults before each attempt and stops the task when one of
-# these differs. Example: expect = { temperature = 0.1 }
-
-# Further locally served models, each usable as a route under its own name:
-# [models.fast]
-# base_url = "http://localhost:8082"
-# model = "qwen3.6-35b-a3b-ud-q4_k_xl"
-"""
-
-
 @dataclass
 class Project:
     """A project's supervisor settings, read once from its main checkout.
 
     Attributes:
         root: The project's main checkout.
+        template: Name of the kind of project the settings were set up from,
+            or an empty string when the project has no template files.
         regression: Commands whose failures must not grow.
         protected: Glob patterns of paths no worker may change.
         tool_dirs: Further directories workers and gates may write, such as
@@ -223,6 +125,7 @@ class Project:
     """
 
     root: Path
+    template: str = ""
     regression: list[str] = field(default_factory=list)
     protected: list[str] = field(default_factory=list)
     tool_dirs: list[str] = field(default_factory=list)
@@ -302,14 +205,25 @@ class Project:
         return list(self.gates.get("acceptance", []))
 
     def rules(self) -> str:
-        """Returns the text of the project's rules file, or an empty string when none is set.
+        """Returns the rules text given to every worker of the project.
+
+        The template's rules text comes first when ``lw sync`` wrote one, and
+        the project's own rules file follows when the settings name one.
+
+        Returns:
+            The texts joined by a blank line, or an empty string when there is
+            none.
 
         Raises:
             FileNotFoundError: The settings name a rules file that does not exist.
         """
-        if not self.rules_file:
-            return ""
-        return (self.root / self.rules_file).read_text(encoding="utf-8").strip()
+        texts = []
+        shared = self.lw / "rules.template.md"
+        if shared.is_file():
+            texts.append(shared.read_text(encoding="utf-8").strip())
+        if self.rules_file:
+            texts.append((self.root / self.rules_file).read_text(encoding="utf-8").strip())
+        return "\n\n".join(texts)
 
     def writable(self, worktree: Path) -> list[Path]:
         """Lists what a worker or gate may write for an attempt in ``worktree``."""
@@ -364,30 +278,61 @@ class Task:
     purpose: str = records.DEFAULT_PURPOSE
 
 
+def _layer(base: dict, over: dict) -> dict:
+    """Lays one settings map over another.
+
+    Args:
+        base: The settings underneath.
+        over: The settings laid on top.
+
+    Returns:
+        A new map. A table present in both is merged key by key, at every
+        depth. Any other value of ``over``, a list included, replaces the one
+        in ``base``.
+    """
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _layer(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def load_project(root: Path) -> Project:
     """Reads a project's supervisor settings.
+
+    The settings come from up to three files, each laid over the one before:
+    ``.lw/template.common.toml``, ``.lw/template.toml`` and
+    ``.lw/project.toml``.
 
     Args:
         root: The project's main checkout.
 
     Returns:
-        The settings. A project without a settings file gets the defaults.
+        The settings. A project without any of the files gets the defaults.
+
+    Raises:
+        tomllib.TOMLDecodeError: One of the files is not valid TOML.
     """
     project = Project(root=root.resolve())
-    path = project.lw / "project.toml"
-    if path.exists():
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-        for key in ("regression", "protected", "tool_dirs", "hidden", "rules_file", "reference", "gates",
-                    "routes", "attempts_per_route", "allowed_tools", "fail_line"):
-            if key in data:
-                setattr(project, key, data[key])
-        project.bounds = data.get("bounds", {})
-        project.routing = data.get("routing", {})
-        project.local = data.get("local", {})
-        project.models = data.get("models", {})
-        project.fake_routes = data.get("fake_routes", {})
-        project.tracker = str(data.get("tracker", "files"))
-        project.kata = data.get("kata", {})
+    data: dict = {}
+    for name in ("template.common.toml", "template.toml", "project.toml"):
+        path = project.lw / name
+        if path.exists():
+            data = _layer(data, tomllib.loads(path.read_text(encoding="utf-8")))
+    project.template = str(data.get("template", ""))
+    for key in ("regression", "protected", "tool_dirs", "hidden", "rules_file", "reference", "gates",
+                "routes", "attempts_per_route", "allowed_tools", "fail_line"):
+        if key in data:
+            setattr(project, key, data[key])
+    project.bounds = data.get("bounds", {})
+    project.routing = data.get("routing", {})
+    project.local = data.get("local", {})
+    project.models = data.get("models", {})
+    project.fake_routes = data.get("fake_routes", {})
+    project.tracker = str(data.get("tracker", "files"))
+    project.kata = data.get("kata", {})
     return project
 
 
@@ -1796,30 +1741,6 @@ def reviews_report(project: Project) -> str:
     return "\n".join(lines)
 
 
-def init_project(root: Path) -> None:
-    """Prepares a project directory for the supervisor in one step.
-
-    It writes a settings template when none exists, keeps the supervisor's
-    working data out of version control, and records the regression baseline
-    of the current commit.
-
-    Args:
-        root: The project's main checkout. It must be a git repository with at
-            least one commit.
-    """
-    lw = root / ".lw"
-    (lw / "tasks").mkdir(parents=True, exist_ok=True)
-    if not (lw / "project.toml").exists():
-        (lw / "project.toml").write_text(_PROJECT_TEMPLATE, encoding="utf-8")
-    (lw / ".gitignore").write_text("worktrees/\nrecords/\noutcomes/\nruns/\ninbox/\nreference/\nlocks/\n", encoding="utf-8")
-    project = load_project(root)
-    base = _git(project.root, "rev-parse", "HEAD").strip()
-    record = baseline(project, base)
-    print(f"initialised {lw}; baseline at {base[:12]}:")
-    for command, result in record.items():
-        print(f"  `{command}` exit {result['exit']}, {len(result['failing'])} failing lines")
-
-
 def _interrupt_on_signal(signum: int, frame: object) -> None:
     """Turns a request to stop the process into an interrupt of the run under way.
 
@@ -1847,7 +1768,8 @@ def main(argv: list[str] | None = None) -> int:
             process's own arguments.
 
     Returns:
-        The process exit status. It is one when a task given to ``run`` did
+        The process exit status. ``sync`` returns one when it cannot set the
+        project up, or under ``--check`` when anything would change. It is one when a task given to ``run`` did
         not pass or could not start, when ``trace`` finds a gap or cannot read the plan, when ``triage`` cannot record what it is given, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
         or ``tickets`` could not open the tracker or the tracker failed, and when ``queue --write``
@@ -1866,7 +1788,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lw.supervisor", description="Run coding tasks on checked workers.")
     ap.add_argument("--project", type=Path, default=Path.cwd(), help="the project's main checkout")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init", help="prepare the project and record its regression baseline")
+    sync = sub.add_parser("sync", help="set the project up from the system's templates, or bring it up to date with them, and record the baseline")
+    sync.add_argument("--template", metavar="NAME", help="the kind of project; default: the one the project was set up with")
+    sync.add_argument("--check", action="store_true", help="write nothing, print what would change, and exit 1 when anything would")
     run = sub.add_parser("run", help="run tasks one after another")
     run.add_argument("tasks", nargs="+")
     run.add_argument("--base", help="commit every attempt starts from; default: the main checkout's current commit")
@@ -1914,9 +1838,17 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     root = args.project.resolve()
-    if args.cmd == "init":
-        init_project(root)
-        return 0
+    # `setup` imports this module, so they are imported only here.
+    if args.cmd == "sync":
+        from lw import setup
+
+        try:
+            lines, changed = setup.sync(root, args.template, args.check)
+        except (ValueError, OSError) as exc:
+            print(f"lw sync: {exc}", file=sys.stderr)
+            return 1
+        print("\n".join(lines))
+        return 1 if args.check and changed else 0
     project = load_project(root)
     if args.cmd == "plan":
         return plan.run(project.root, project.lw, args.plan_cmd)

@@ -1,0 +1,24 @@
+template = "rust"
+
+# A Rust project built with Cargo.
+
+# Cargo downloads crates into its home directory, which must be writable
+# inside the sandbox. No shared build directory is needed.
+tool_dirs = ["~/.cargo"]
+
+regression = ["cargo test --locked"]
+# One failing test per line of `cargo test` output.
+fail_line = '^test .* \.\.\. FAILED$'
+
+# Lint levels belong in the `[lints]` table of `Cargo.toml`. Cargo prints some
+# warnings about the manifest that no lint level turns into an error, so the
+# project's gate script should also fail on any output line that starts with
+# `warning`. Name that gate in `.lw/project.toml`, under `[gates]`. The
+# `reference` commands that build a library's documentation for workers are
+# the project's own to add as well.
+
+[bounds]
+# A documented Rust module runs to about 400 lines before its tests.
+max_changed_lines = 800
+# A task that uses a crate the worker must read up on needs the turns.
+max_turns = 80

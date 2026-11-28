@@ -1,0 +1,5 @@
+template = "python"
+
+# A Python project whose tests run with pytest. PYTHONPATH is cleared so that
+# the tests import the working copy's own code, whatever the caller set.
+regression = ["env -u PYTHONPATH python3 -m pytest -q -p no:cacheprovider"]

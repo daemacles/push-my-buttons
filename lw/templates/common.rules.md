@@ -1,0 +1,7 @@
+- Implement exactly the public interface the task gives. Tests supplied with the task are written against it. You may add private helpers.
+- Change only the files the task allows. Do not edit the test files the task supplies, and do not edit anything under `.lw/`.
+- Do not add a dependency unless the task says so.
+- If the project has an `AGENTS.md` or a `docs/COMMENTING.md`, read them before you write. Workers are not given them automatically.
+- Files and directories that the task or the project names as off limits must not be opened, searched, searched in or quoted. Work only from the task text and the files in this working copy.
+- Do not run a formatter over the project. It rewrites files you were not asked to change, and the checks reject a change to a protected file.
+- A command of yours that needs a tool with state outside this working copy must keep that state in a new directory under `/tmp`, and must stop any daemon it started.

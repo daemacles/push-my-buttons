@@ -1,0 +1,5 @@
+template = "generic"
+
+# A project of no particular language. It adds nothing to the common settings:
+# the project names its own regression commands and gate commands in
+# `.lw/project.toml`.

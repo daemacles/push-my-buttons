@@ -1,0 +1,4 @@
+- Every Python file needs a module docstring that says what the file is for and what uses it. Every class, function and method needs a Google-style docstring: a first sentence in plain words with no code names, then `Args:`, `Returns:` and `Raises:` where they apply. Module constants need a `#` comment above them. Do not restate the code, do not copy constant values into prose, and write no change history into comments.
+- Name private helpers with a leading underscore. Use the Python standard library only.
+- Run `env -u PYTHONPATH python3 -m pytest -q -p no:cacheprovider` before you finish, after your last edit. It runs the whole suite, and a failing test fails the task.
+- Run every gate command the task or the project names before you finish, such as a linter, and fix every finding with real documentation, not placeholders or suppressions.
