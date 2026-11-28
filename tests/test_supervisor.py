@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from lw import records, supervisor, worker
+from lw import records, supervisor, tracker, worker
 
 FAKE = [sys.executable, str(Path(__file__).with_name("fake_worker.py"))]
 
@@ -750,3 +750,78 @@ def test_sigterm_ends_the_command_with_an_outcome(project, capsys):
     assert signal.getsignal(signal.SIGTERM) is before
     assert json.loads((project.lw / "outcomes" / "fix-sub.json").read_text())["state"] == "interrupted"
     assert "interrupted" in capsys.readouterr().err
+
+
+# Order between tasks used to be prose in a milestone file: a wave starts when
+# the one before is merged. A task file can now name the tasks it needs, and
+# the state of every task is read from the files the supervisor keeps.
+
+
+def _merge(project: supervisor.Project, branch: str) -> None:
+    _git(project.root, "-c", "user.name=t", "-c", "user.email=t@localhost", "merge", "-q", "--no-ff", "-m", "merge", branch)
+
+
+def _states(project: supervisor.Project) -> dict[str, str]:
+    return {e.id: e.state for e in tracker.FileTracker(project.root, project.lw).tasks()}
+
+
+def test_tasks_come_ready_in_the_order_of_their_needs(project, capsys):
+    tasks = project.lw / "tasks"
+    plain = (tasks / "fix-sub.toml").read_text()
+    # The second task cannot pass: the first one already made the only change its worker knows.
+    (tasks / "second.toml").write_text('needs = ["fix-sub"]\nmilestone = "M1"\ngoal = "x"\nallowed = ["calc.py"]\nacceptance = ["false"]\n')
+    (tasks / "probe.toml").write_text('purpose = "measurement"\n' + plain)
+    (tasks / "third.toml").write_text('needs = ["second"]\n' + plain)
+    board = tracker.FileTracker(project.root, project.lw)
+    assert [e.id for e in board.ready()] == ["fix-sub", "probe"]
+    (tasks / "probe.toml").unlink()
+    assert board.state("second").waiting_on == "fix-sub is ready"
+
+    # A blocked task is refused before any attempt, and nothing is recorded.
+    project.routes = ["good", "jim"]
+    with pytest.raises(supervisor.NotReadyError, match="fix-sub is ready"):
+        supervisor.run_task(project, "second")
+    assert supervisor.main(["--project", str(project.root), "run", "second"]) == 1
+    assert not (project.lw / "outcomes" / "second.json").exists()
+    assert records.load(project.lw / "records" / "attempts.jsonl") == []
+
+    # Passing is not enough, and neither is acceptance: the work has to be merged.
+    outcome = _run(project, ["good", "jim"])
+    assert _states(project) == {"fix-sub": "in review", "second": "blocked", "third": "blocked"}
+    supervisor.review_task(project, "fix-sub", "accept")
+    assert _states(project)["fix-sub"] == "accepted"
+    assert board.ready() == []
+    _merge(project, outcome["branch"])
+    assert _states(project) == {"fix-sub": "merged", "second": "ready", "third": "blocked"}
+
+    # A needed task that failed keeps what builds on it hidden.
+    supervisor.run_task(project, "second")
+    assert _states(project) == {"fix-sub": "merged", "second": "handed off", "third": "blocked"}
+    assert board.state("third").waiting_on == "second is handed off"
+    (tasks / "probe.toml").write_text('purpose = "measurement"\n' + plain)
+
+    capsys.readouterr()
+    assert supervisor.main(["--project", str(project.root), "ready"]) == 0
+    assert capsys.readouterr().out == "probe\n"
+    assert supervisor.main(["--project", str(project.root), "queue"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Blocked (1):",
+        "  third  waits on second is handed off",
+        "Handed off (1):",
+        "  second [M1]  waits on jim; last failed check: no_change",
+        "Merged: 1 of 3 tasks.",
+        "Not listed: 1 measurement and review tasks.",
+    ]
+    assert supervisor.main(["--project", str(project.root), "queue", "--all"]) == 0
+    assert "Ready (1):\n  probe\n" in capsys.readouterr().out
+
+
+def test_a_task_under_way_and_a_need_without_a_task_file(project):
+    (project.lw / "tasks" / "orphan.toml").write_text('needs = ["nowhere"]\n' + (project.lw / "tasks" / "fix-sub.toml").read_text())
+    board = tracker.FileTracker(project.root, project.lw)
+    assert board.state("orphan").waiting_on == "nowhere has no task file"
+    with supervisor._locked(project, "task-fix-sub"):
+        assert board.state("fix-sub").state == "running"
+    assert board.state("fix-sub").state == "ready"
+    with pytest.raises(KeyError):
+        board.state("nowhere")

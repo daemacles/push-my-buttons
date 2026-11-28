@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 30)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 31)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -164,6 +164,7 @@ These state outcomes. The mechanisms are yours to choose (section 4).
 - DOC-0. This spec states requirements, the facts they rest on, and the system as built. A dated measurement, a milestone report or a history of changes MUST go to `MEASUREMENTS.md` or to the project's own records, and the spec states only the finding. State that changes from day to day, such as free disk space, is not recorded here; the spec states the rule for checking it. Section 8 lists only issues that are open; when one is settled, its answer is written into the section it concerns and the issue is removed.
 - DOC-1. The spec MUST contain an architecture overview that a reader can follow without reading code: the parts, what each is responsible for, the data and control flow between them as diagram(s), and which parts are built, drafted or missing. Each part MUST name the file or directory to open for more detail. The overview is Appendix A.
 - DOC-2. A change to the system's parts, flows or status MUST update the overview and its "last updated" line in the same piece of work. A milestone MUST NOT be reported as passed while the overview is out of date.
+- DOC-4. The repository MUST have a `README.md` at its top level that says how to do the usual things, starting with how to see which tasks are in flight and queued and how to inspect the issue tracker for a project's tickets. A piece of work that adds something a person can use MUST add it to the README in the same piece of work. When the system is complete the README MUST also say how to set the system up for any repository and how to use it inside an agentic workflow.
 - DOC-3. Anything escalated to Jim MUST state, in this order: the decision or action needed from him; the part of the architecture overview where the problem sits, by its name there; what was tried and ruled out; and the files to open first, most useful first. It MUST be readable without the chat that produced it.
 
 ### Feedback on the working conditions
@@ -226,6 +227,7 @@ These are yours to choose and to change. State a change and its reason to Jim, a
 - ROLE-5: a task that the large model reviewed has the orchestrator's verdict recorded with `lw review`, and its note says which of the recorded defects the large model's review reported.
 - META-1: each milestone report has a section on working conditions with the three lists, or the statement that there was nothing to list.
 - DOC-0: section 8 holds no settled issue, and section 2 holds no figure without a record in `MEASUREMENTS.md` or a results file.
+- DOC-4: each command the README gives runs as written on the first project, and what it prints is what the README says.
 - DOC-1 to DOC-3: a reader with only the spec can name the part responsible for a given failed check. A forced escalation to Jim produces a note with the four items of DOC-3.
 
 ## 7. Deliverables
@@ -243,7 +245,7 @@ One at a time (HOW-1). Files go in `$HOME/programming/push-my-buttons`. A measur
 
 **Deliverable 6.** Find how many workers at once give the most finished work per hour. Parallel runs were built into the supervisor at Jim's request on 2026-11-25, ahead of this measurement, and two workers, one on each model, ran milestone 3 of the first project. Still to do: raise the number of workers on the fast model step by step. At each step report tasks passed per hour, first-pass yield, decode and prefill speed per request, time to first token, peak RAM and VRAM, swap use, and attempts lost to a time limit or an out-of-memory failure. Stop raising the number when throughput falls or a server fails. Repeat the sweep with small tasks and with tasks of the size of the first project's largest module, because the best number may depend on task size. The supervisor lets one worker at a time use a model server; more than one per server is built only if the figures support it.
 
-The order of work from here, set by Jim on 2026-11-27 now that the first project's six milestones are on its `main`: PLAN-1 to PLAN-5, with task state in plain files; then the review of routing and model choice (OI-11); then the first project built again in a fresh `turtle2` directory with task state in Kata, which is the evaluation PLAN-4 asks for; then Jim's comparison of the first project with his reference implementation.
+The order of work from here, set by Jim on 2026-11-27 now that the first project's six milestones are on its `main`: PLAN-1 to PLAN-5 by the steps of `docs/PLAN-PHASE-STEPS.md`, which Jim approved that day, in the order PLAN-4, 1, 2, 3, 5, so that Kata is evaluated first; then the review of routing and model choice (OI-11); then the first project built again in a fresh `turtle2` directory with task state in Kata, its first real use; then Jim's comparison of the first project with his reference implementation.
 
 ## 8. Open issues
 
@@ -258,7 +260,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 17:09 PST.
+**Last updated:** 2026-11-27 17:27 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -281,6 +283,7 @@ This appendix is the overview that DOC-1 requires. It describes the system as bu
 | Outcome for an interrupted run | Built on 2026-11-25; used on real work in milestone 4, where runs were stopped by hand before a shutdown and recorded as interrupted. |
 | Transcript viewer, power log, cost calculation (`bin/`) | Built; used on real work. |
 | Review by the large model (ROLE-5) | By hand: the orchestrator writes a review task for a passed task and runs it on the route `local-review`, the large model with a two-hour limit; the supervisor has no step that makes one. Run 12 times as a measurement in milestone 4 and on both of the fast model's passes in milestone 5. |
+| Task state (`lw/tracker.py`, `lw queue`, `lw ready`) | Built on 2026-11-27 as step 0 of `docs/PLAN-PHASE-STEPS.md`: a task file may name the tasks it needs, and a task's state is read from its task file, its outcome and its lock. Scripted, and read against the first project's records; no real task has stated a need. Kata as a second place for this state is not built. |
 | Merge command | Not built. The orchestrator merges with git directly. |
 | Planning loop (PLAN-1 to PLAN-3) | Not built. A draft is in `docs/PLANNING-LOOP-DRAFT.md`. The first project uses a light form by hand: `MILESTONES.md`, `DECISIONS.md` and task files that name spec sections, with no trace check. |
 | Issue tracker (PLAN-4) | Not built. Kata is installed and not evaluated. |
@@ -299,6 +302,7 @@ Paths are relative to `~/programming/push-my-buttons` unless they start with `.l
 | **Sandbox** | The confinement around a worker and around the check commands. Decides what they can write, and which listed paths they cannot read. | `lw/sandbox.py` |
 | **Route** | Names where a worker's requests go. `fast` and `local` are the two local model servers. `haiku` and `sonnet` are Claude models on Jim's subscription sign-in. `orchestrator` and `jim` are not workers: reaching one hands the task to that party. | `routes` and `[models.*]` in `.lw/project.toml` |
 | **Model servers** | Two Strata processes, one for the fast model and one for the large model. A local model server answers one worker at a time. | Section 2, under Serving layout, for the models, ports and start commands; `serving/` for the configs; `runs/servers/` for the output |
+| **Tracker** | Says what state each task is in and which may start: running, ready, blocked, in review, accepted, merged, handed off, interrupted or rejected. It derives this on each call from the task files, the outcome files and the task locks, and stores nothing. The supervisor asks it before a run whether the task's needs are merged. | `lw/tracker.py`; `README.md` for the commands |
 | **Records** | One line per attempt, and the yield figures computed from them that decide routing. | `lw/records.py`; `.lw/records/attempts.jsonl`; `lw status` and `lw query` |
 | **Viewer** | `bin/lw_follow.py` prints a worker's thinking, tool calls and results as they are written, for the task named with `--task` or chosen from a prompt when several workers run. Each section starts with the time, the turn number, the prompt size and the last turn's writing speed. It only reads. | `bin/lw_follow.py` |
 | **Power log and cost** | `bin/powerlog.py` samples the power of the cards, the processors and the memory while a measurement runs. `bin/power_cost.py` matches the samples to attempt records and prints energy and cost per attempt. | `bin/powerlog.py`; `bin/power_cost.py`; `runs/power/` |
@@ -361,13 +365,14 @@ flowchart TD
 
 - Project settings in `.lw/project.toml`: the regression commands, the gate commands every task must pass, protected paths, tool directories workers may write, paths hidden from workers, the commands that build library documentation, the order of routes with the server settings each local route requires, and the limits on a worker. `lw init` writes a starting file.
 - Optionally a rules file named in the settings. Its text is added to every worker's prompt, because local workers run in Claude Code's bare mode and do not load a project's `AGENTS.md` or `CLAUDE.md`.
-- A task file, `.lw/tasks/<id>.toml`: the goal in words, the paths the worker may change, and the acceptance commands that must succeed. It may state a `purpose`, one of `project`, `measurement` and `review`; a file that states none is a project task.
+- A task file, `.lw/tasks/<id>.toml`: the goal in words, the paths the worker may change, and the acceptance commands that must succeed. It may state a `purpose`, one of `project`, `measurement` and `review`; a file that states none is a project task. It may also state `needs`, the tasks whose work it builds on, and `milestone` and `serves`, which nothing checks yet.
 - Optional test files in `.lw/tasks/<id>.files/`. The orchestrator writes them, the supervisor copies them into the working copy, and the worker may not change them (CHK-1).
 - Optionally library documentation in `.lw/reference/`, built by `lw reference` from the project's `reference` commands. `lw/apidoc.py` turns a documentation tool's HTML pages into plain text files with an index. When the directory holds files, every worker's prompt names it and tells the worker to look an interface up there before reading a library's source. Each attempt records whether it had this.
 - A baseline, recorded by `lw init`: which regression tests already fail at the current commit, so that an old failure is not blamed on new work.
 
 **One attempt**
 
+0. **Needs.** A task that names other tasks in `needs` starts only when the accepted work of each is part of the commit the attempt would start from. Otherwise `lw run` refuses it before any attempt and records nothing.
 1. **Working copy.** The supervisor creates a git worktree, which is a second checkout of the same repository, on its own branch `lw/<task>-a<N>`, and copies the task's test files into it. The branch starts from the commit given to `lw run --base`, or else from the commit the project's main checkout had checked out when `lw run` began. The commit is resolved once per run and recorded in each outcome, so the orchestrator may commit in the main checkout while a run is in progress. A task that depends on another's work still has to start after that work is merged.
 2. **Launch.** It checks that the route's model is listed and loaded, and refuses to start otherwise (SEP-3). For a local route it also reads the server's shared default settings from `GET /settings` and stores them with the attempt, because a worker's requests name no sampling values and the server's defaults decide them. When the project states the settings a route requires and the server differs, the attempt fails the check `settings` before any worker starts, and the task goes straight to the orchestrator instead of to the next route. A local route may state `context_tokens`, the context size its workers are told, which must stay below what the server holds. Then it starts a headless Claude Code process in the working copy with the task as its prompt. For a local route the endpoint variables are set only in that process's environment (SEP-1).
 3. **Sandbox.** The worker runs inside bubblewrap, a Linux tool that needs no root rights. Inside it the whole file system is readable except the paths the project hides (SAFE-9), and only the working copy, `/tmp`, Claude Code's own state and the project's tool directories can be written (SAFE-2). The network stays reachable (SAFE-8).
@@ -407,6 +412,7 @@ The acceptance and regression commands run inside the same sandbox, because they
 - From these the supervisor computes first-pass yield: the share of tasks a route passed on its first attempt. An attempt whose worker never started, with the check `launch` or `settings`, is left out, and so is an `interrupted` one.
 - A route is skipped for a kind of task when its yield over its most recent tasks of that kind falls below a threshold. Both numbers are in the `[routing]` table.
 - A set fraction of passed tasks is marked for close review by the orchestrator, also set in `[routing]`.
+- `lw queue` lists the tasks by state with what each waits on, and `lw ready` the ones that can start.
 - `lw status` and `lw query` print these figures. `lw query --purpose` counts only the tasks of one purpose.
 
 **What the supervisor does not do**
@@ -478,6 +484,7 @@ Measured on the first project.
 | Serving layout (was OI-1) | Turn 6 ("trial run"); Jim's decision after the night run of 2026-11-22 | USER |
 | Orchestrator model (was OI-2), plan fact | Review comment on draft 3 ("switched to the Max plan, Fable is included") | USER |
 | First project (was OI-3) | Turn 5 (left blank); turn 12; Jim's choice after the night run of 2026-11-22 | USER |
+| DOC-4; the steps of the planning phase | Jim, 2026-11-27: "I would like introspection into progress without having to ask you. Add a README.md in the toplevel that explains how to do typical things"; plan approved with that addition | USER; the wording of DOC-4 is the orchestrator's |
 | DOC-1 to DOC-3 | Jim, 2026-11-22, after reading the first architecture appendix: he needs the overview to know where to start on escalated issues; wording approved by him | USER |
 | Other large models (was OI-4), now OI-8 | Jim's instruction after the night run of 2026-11-22 to wait; his requests of 2026-11-24 and 2026-11-25 to measure four of them; his instruction of 2026-11-25 to put tuning off | USER |
 | OI-6 | Supervisor run on the Sonnet route, 2026-11-22 | MEASURED; usage cost still OPEN |
@@ -528,3 +535,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 28 | 2026-11-27 | Jim's decisions after the first project's last milestone. SAFE-7 relaxed: the orchestrator may merge completed integration work to main and reports it; OI-9 is settled and removed. The order of work is PLAN-1 to PLAN-5, then the routing review (OI-11, with a trial of the llama.cpp build Unsloth uses), then `turtle2`. Section 2 names `TURTLE_SPEC.md` again, with `turtle/SPEC.md` as its copy. Appendix A follows SAFE-7. |
 | 29 | 2026-11-27 | The fast model serves a 122,880-token context and its workers are told 112,000, at Jim's direction, to move the point where a worker compacts towards 80,000 tokens. Section 2 and OI-7 updated. No requirement changed. |
 | 30 | 2026-11-27 | Both model servers hold temperature 0.6, set by Jim. Section 2 updated. No requirement changed. |
+| 31 | 2026-11-27 | Jim approved the steps for PLAN-1 to PLAN-5 and asked for a top-level README: DOC-4 added with its verification. Step 0 is built and recorded in Appendix A: task state read from the supervisor's files, `needs` between tasks, `lw queue` and `lw ready`. Section 7 states the order PLAN-4 first. |

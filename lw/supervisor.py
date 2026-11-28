@@ -12,7 +12,8 @@ Each project keeps its supervisor data in a ``.lw`` directory at its root:
     .lw/project.toml          gate commands, protected paths, bounds, routes
     .lw/rules.md              optional rules given to every worker, when the
                               settings name it as ``rules_file``
-    .lw/tasks/<id>.toml       one task: goal, allowed paths, acceptance commands
+    .lw/tasks/<id>.toml       one task: goal, allowed paths, acceptance commands,
+                              and optionally the tasks it needs; see `tracker`
     .lw/tasks/<id>.files/     optional files laid over the working copy, such
                               as acceptance tests written by the orchestrator
     .lw/outcomes/<id>.json    the task's outcome, readable without a transcript
@@ -38,6 +39,8 @@ Usage:
     python3 -m lw.supervisor --project DIR reference
     python3 -m lw.supervisor --project DIR reviews
     python3 -m lw.supervisor --project DIR status
+    python3 -m lw.supervisor --project DIR queue [--all]
+    python3 -m lw.supervisor --project DIR ready
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
 """
 
@@ -62,7 +65,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lw import records, sandbox, worker
+from lw import records, sandbox, tracker, worker
 
 # Routes that are a person or the orchestrator session, not a worker process.
 # A task that reaches one of them stops and waits there.
@@ -415,6 +418,10 @@ def load_task(project: Project, task_id: str) -> Task:
 
 class BusyError(RuntimeError):
     """Raised when something that only one run may hold is held by another run."""
+
+
+class NotReadyError(RuntimeError):
+    """Raised when a task is asked to run while a task it needs is not merged."""
 
 
 @contextlib.contextmanager
@@ -1060,6 +1067,9 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
         FileNotFoundError: The task file does not exist.
         ValueError: The task file is incomplete or names an unknown route.
         BusyError: Another run of the same task is under way.
+        NotReadyError: A task this one needs is not merged into the commit
+            the attempts start from. No attempt is made and nothing is
+            recorded.
         KeyboardInterrupt: The run was interrupted. Before this is raised
             again, the worker is stopped, the attempt under way is recorded
             with the failed check ``interrupted`` and a patch of its work,
@@ -1074,6 +1084,13 @@ def _run_task(project: Project, task_id: str, base: str | None, routes: list[str
     """Does the work of `run_task` while the caller holds the task's lock."""
     task = load_task(project, task_id)
     base = _git(project.root, "rev-parse", base or "HEAD").strip()
+    board = tracker.FileTracker(project.root, project.lw)
+    # This run holds the task's lock, so the board reports the task as
+    # running; what stops the run is a need that is not met.
+    unmet = [text for text in (board.unmet(need, base) for need in board.needs(task_id)) if text]
+    if unmet:
+        raise NotReadyError(f"task {task_id} cannot start: {'; '.join(unmet)}")
+    board.claim(task_id)
     base_record = baseline(project, base)
     store = project.lw / "records" / "attempts.jsonl"
     run_dir = project.lw / "runs" / task.id
@@ -1197,9 +1214,14 @@ def _run_task(project: Project, task_id: str, base: str | None, routes: list[str
             records.append(store, rec)
         outcome.update(state="interrupted", waiting_on="orchestrator", check_failed="interrupted")
         _save()
+        board.needs_review(task_id, "interrupted")
         raise
 
     _save()
+    if outcome.get("state") == "passed":
+        board.close(task_id, f"commit {outcome.get('commit', '')}")
+    else:
+        board.needs_review(task_id, outcome.get("check_failed", ""))
     return outcome
 
 
@@ -1708,7 +1730,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns:
         The process exit status. It is one when a task given to ``run`` did
-        not pass, when ``review`` refused the verdict, and when a
+        not pass or could not start, when ``review`` refused the verdict, and when a
         ``reference`` command failed or none is set. It is 130 when ``run``
         was interrupted from the keyboard or by SIGTERM; the task under way
         then has an outcome and the tasks after it are not started.
@@ -1737,6 +1759,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("reference", help="build the library documentation workers are pointed at")
     sub.add_parser("reviews", help="print the review log and the escaped-defect count")
     sub.add_parser("status", help="list task outcomes")
+    queue = sub.add_parser("queue", help="list the tasks in flight, ready, blocked and waiting, with what each waits on")
+    queue.add_argument("--all", action="store_true", help="list measurement runs and review tasks too")
+    sub.add_parser("ready", help="print the names of the tasks that can start now, one per line")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
     query.add_argument("--route")
     query.add_argument("--kind")
@@ -1758,7 +1783,7 @@ def main(argv: list[str] | None = None) -> int:
             for task_id in args.tasks:
                 try:
                     outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
-                except BusyError as exc:
+                except (BusyError, NotReadyError) as exc:
                     print(f"lw run: {task_id}: {exc}", file=sys.stderr)
                     ok = False
                     continue
@@ -1796,6 +1821,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if failed else 0
     if args.cmd == "reviews":
         print(reviews_report(project))
+        return 0
+    if args.cmd in ("queue", "ready"):
+        board = tracker.FileTracker(project.root, project.lw)
+        if args.cmd == "queue":
+            print(tracker.queue_report(board.tasks(), args.all))
+        else:
+            for entry in board.ready():
+                print(entry.id)
         return 0
     if args.cmd == "status":
         for path in sorted((project.lw / "outcomes").glob("*.json")):

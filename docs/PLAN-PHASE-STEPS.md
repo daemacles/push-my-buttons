@@ -1,10 +1,10 @@
 # PLAN-1 to PLAN-5: the steps
 
-**Status:** proposal of 2026-11-27, waiting for Jim's go-ahead (HOW-1). Nothing is built. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
+**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Step 0 is built; the others are not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
 
 **Order**, set by Jim: PLAN-4, PLAN-1, PLAN-2, PLAN-3, PLAN-5.
 
-**Method.** The present set-up keeps working throughout. Each step adds one thing beside what exists, proves it with a scripted test in `tests/`, and only then takes over from the hand-kept piece it replaces. A step is done when its test passes, the 47 existing tests still pass, the doc gate passes and Appendix A is updated. Nothing is removed in the step that adds its replacement.
+**Method.** The present set-up keeps working throughout. Each step adds one thing beside what exists, proves it with a scripted test in `tests/`, and only then takes over from the hand-kept piece it replaces. A step is done when its test passes, the existing tests still pass, the doc gate passes, Appendix A is updated, and `README.md` says how to use what the step added. Nothing is removed in the step that adds its replacement.
 
 ## What exists now and what takes its place
 
@@ -20,9 +20,21 @@
 
 `MEASUREMENTS.md`, `DECISIONS.md` as prose, the review log and the attempt records stay as they are.
 
+## The README (Jim's addition)
+
+`README.md` at the top level says how to do the usual things, so that Jim can see progress without asking. Each step adds its part:
+
+| Step | The README gains |
+| --- | --- |
+| 0 | Which tasks are in flight and queued (`lw queue`, `lw ready`), and the commands that existed already: watching a worker, status, reviews, yield, the servers. Done. |
+| 4a, 4b | How to inspect Kata for a project's tickets, written once the commands have been run on a bound project. |
+| 1 to 3 | Checking a plan, tracing a milestone, triaging a finding. |
+| 5 | Setting PushMyButtons up for any repository, outside this one. |
+| After 5 | Using it inside an agentic workflow: the orchestrator's loop from plan to merge, command by command. |
+
 ## Steps
 
-**0. The seam.** A module `lw/tracker.py` with the six things the loop needs of task state: add a task, name what it needs, list what is ready, claim, close with evidence, mark as needing review. Its first backend reads what exists: task files and outcome files. A task file may state `needs`, `milestone` and `serves`. `lw ready` lists the tasks whose needs have passed and been reviewed; `lw run` refuses one that is not ready.
+**0. The seam. Built 2026-11-27.** It differs from the proposal in two things. `lw queue` was built here and not in step 4c, because seeing the queue is the first thing Jim asked of the README; step 4c is left with generating the task part of `WORK_QUEUE.md`. And a need counts as met only when the needed task's accepted work is merged into the commit new work starts from, since a worker starts from a commit. The proposal as it stood: A module `lw/tracker.py` with the six things the loop needs of task state: add a task, name what it needs, list what is ready, claim, close with evidence, mark as needing review. Its first backend reads what exists: task files and outcome files. A task file may state `needs`, `milestone` and `serves`. `lw ready` lists the tasks whose needs have passed and been reviewed; `lw run` refuses one that is not ready.
 *Test:* three scripted tasks with two dependencies come ready in the right order; a task whose need failed stays hidden. No behaviour changes for a task file without the new entries.
 
 **4a. Evaluate Kata (PLAN-4).** On a throwaway project, with `KATA_HOME` at `/mnt/win_f/llms/kata`, which SAFE-1 and SAFE-3 already allow: the five checks of the old draft, among them that `kata ready` hides a blocked issue and that state survives a supervisor killed in mid-task.
@@ -49,7 +61,7 @@
 
 **Verification of the phase.** Section 6 of the spec gets one line per PLAN requirement, naming the test above. The proof on real work is `turtle2`: set up in one step, traced, tracked in Kata and triaged with these commands.
 
-## Decisions for Jim
+## Decisions, approved by Jim on 2026-11-27 with the plan
 
 1. **Who writes these steps.** Recommended: the orchestrator writes step 0; from 4b on the steps are tasks for the local workers, with this repository set up as a project of its own by `lw init`. It is scenario S2, an existing repository, on real work, and it spends local time in place of the Fable budget. The cost: acceptance tests for each step are still the orchestrator's to write, and a worker changes the program that checks it, so the run uses the supervisor of the last merged commit.
 2. **Kata's database** at `/mnt/win_f/llms/kata` through `KATA_HOME`, not `~/.kata`.
