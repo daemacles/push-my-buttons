@@ -20,12 +20,17 @@ its blocker is closed, while work may build on a task only once that task is
 merged. Both classes offer the same calls, so a caller need not ask which one
 it holds.
 
-A task file may carry three entries this module reads:
+A task file may carry these entries this module reads:
 
     needs = ["other-task", ...]   tasks whose work this one builds on
     milestone = "M2"              the milestone the task belongs to
     purpose = "project"           what the task is for; see `records.PURPOSES`
     serves = ["REQ-1", ...]       the requirements the task serves
+    draft = true                  the orchestrator has not finished the file
+
+A task that has never run is held back, and so is blocked, while a proposed
+amendment that changes the scope names a requirement the task serves; see
+`triage`.
 
 A need is met when the needed task's work was accepted in review and is part
 of the commit the new work would start from. Acceptance alone is not enough:
@@ -43,7 +48,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lw import records
+from lw import records, triage
 
 # A task one of whose needs is not met.
 BLOCKED = "blocked"
@@ -63,9 +68,11 @@ REJECTED = "rejected"
 HANDED_OFF = "handed off"
 # A task whose run was stopped by hand.
 INTERRUPTED = "interrupted"
+# A task file that says `draft = true` and has never run: the orchestrator has to finish it.
+DRAFT = "draft"
 
 # The order in which `queue_report` lists the states, most urgent first.
-QUEUE_ORDER = (RUNNING, READY, BLOCKED, IN_REVIEW, ACCEPTED, HANDED_OFF, INTERRUPTED, REJECTED)
+QUEUE_ORDER = (RUNNING, READY, BLOCKED, DRAFT, IN_REVIEW, ACCEPTED, HANDED_OFF, INTERRUPTED, REJECTED)
 
 
 @dataclass
@@ -129,14 +136,18 @@ class FileTracker:
             tomllib.TOMLDecodeError: A task file is not valid TOML.
         """
         files = {p.stem: tomllib.loads(p.read_text(encoding="utf-8")) for p in sorted((self.lw / "tasks").glob("*.toml"))}
+        amendments = triage.load(self.lw)
         out = []
         for task_id, data in files.items():
             state, waiting_on = self._own_state(task_id, base)
             needs = [str(n) for n in data.get("needs", [])]
             # A task that has run keeps the state of its run: its needs were
             # met when it started, or it was run before it had any.
-            if state == READY:
+            if state == READY and data.get("draft") is True:
+                state, waiting_on = DRAFT, "the orchestrator, who has to finish the task file"
+            elif state == READY:
                 unmet = [text for text in (self.unmet(need, base) for need in needs) if text]
+                unmet += [f"the answer to amendment {a}" for a in triage.holding_ids(amendments, [str(s) for s in data.get("serves", [])])]
                 if unmet:
                     state, waiting_on = BLOCKED, "; ".join(unmet)
             out.append(TaskState(task_id, state, waiting_on, str(data.get("milestone", "")), needs,
@@ -168,8 +179,8 @@ class FileTracker:
             base: The commit new work would start from, as for `tasks`.
 
         Returns:
-            The tasks that have never run and whose needs are all met,
-            ordered by task name.
+            The tasks that have never run, are not drafts, are not held back
+            by an amendment and whose needs are all met, ordered by task name.
         """
         return [entry for entry in self.tasks(base) if entry.state == READY]
 
@@ -328,7 +339,9 @@ class TrackerError(RuntimeError):
 _PASSED = "passed"
 _ACCEPTED = "accepted"
 _NEEDS_REVIEW = "needs-review"
-_MANAGED_LABELS = (_PASSED, _ACCEPTED, _NEEDS_REVIEW)
+_DRAFT = "draft"
+_HELD = "held"
+_MANAGED_LABELS = (_PASSED, _ACCEPTED, _NEEDS_REVIEW, _DRAFT, _HELD)
 
 # The ticket metadata key that holds a task's name.
 _TASK_KEY = "lw.task"
@@ -422,8 +435,8 @@ class KataTracker(FileTracker):
 
         Returns:
             The tasks whose tickets Kata lists as ready, leaving out owned
-            tickets and tickets labelled passed, accepted or needs-review,
-            ordered by task name. Each entry is the one `tasks` gives, so its
+            tickets and tickets labelled passed, accepted, needs-review,
+            draft or held, ordered by task name. Each entry is the one `tasks` gives, so its
             state shows a difference between the files and the tickets. A task
             without a task file is left out. A need without a task file blocks
             nothing in Kata.
@@ -665,7 +678,10 @@ class KataTracker(FileTracker):
             HANDED_OFF: (_NEEDS_REVIEW, entry.waiting_on),
             INTERRUPTED: (_NEEDS_REVIEW, entry.waiting_on),
             REJECTED: (_NEEDS_REVIEW, entry.waiting_on),
+            DRAFT: (_DRAFT, entry.waiting_on),
         }.get(state, ("", ""))
+        if state == BLOCKED and triage.holding(self.lw, entry.serves):
+            wanted, comment = _HELD, entry.waiting_on
         have = set(ticket.get("labels", []))
         for label in _MANAGED_LABELS:
             if label != wanted and label in have:

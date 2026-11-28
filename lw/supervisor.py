@@ -16,6 +16,7 @@ Each project keeps its supervisor data in a ``.lw`` directory at its root:
                               and optionally the tasks it needs; see `tracker`
     .lw/tasks/<id>.files/     optional files laid over the working copy, such
                               as acceptance tests written by the orchestrator
+    .lw/amendments.toml       proposed changes to the specification; see `triage`
     .lw/outcomes/<id>.json    the task's outcome, readable without a transcript
     .lw/records/attempts.jsonl  one line per attempt, for routing decisions
     .lw/records/reviews.jsonl   one line per review verdict by the orchestrator
@@ -42,6 +43,9 @@ Usage:
     python3 -m lw.supervisor --project DIR queue [--all] [--write FILE]
     python3 -m lw.supervisor --project DIR plan check|render
     python3 -m lw.supervisor --project DIR trace [--milestone ID]
+    python3 -m lw.supervisor --project DIR triage defect TASK --title TEXT --text TEXT
+    python3 -m lw.supervisor --project DIR triage amendment --title TEXT --text TEXT [--requirement ID ...] [--scope]
+    python3 -m lw.supervisor --project DIR triage answer ID approve|decline [--note TEXT]
     python3 -m lw.supervisor --project DIR ready
     python3 -m lw.supervisor --project DIR sync
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
@@ -68,7 +72,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lw import plan, records, regions, sandbox, trace, tracker, worker
+from lw import plan, records, regions, sandbox, trace, tracker, triage, worker
 
 # Routes that are a person or the orchestrator session, not a worker process.
 # A task that reaches one of them stops and waits there.
@@ -399,12 +403,15 @@ def load_task(project: Project, task_id: str) -> Task:
 
     Raises:
         FileNotFoundError: The task file does not exist.
-        ValueError: The task lacks a goal, allowed paths or acceptance
-            commands, or states a purpose that is not one of `records.PURPOSES`.
+        ValueError: The task is a draft, lacks a goal, allowed paths or
+            acceptance commands, or states a purpose that is not one of
+            `records.PURPOSES`.
     """
     path = project.lw / "tasks" / f"{task_id}.toml"
     raw = path.read_bytes()
     data = tomllib.loads(raw.decode("utf-8"))
+    if data.get("draft") is True:
+        raise ValueError(f"task {task_id} is a draft: the orchestrator must finish the task file (goal, allowed paths, acceptance commands) and remove `draft`")
     for key in ("goal", "allowed", "acceptance"):
         if not data.get(key):
             raise ValueError(f"task {task_id}: '{key}' is required and must not be empty")
@@ -1124,8 +1131,9 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
         ValueError: The task file is incomplete or names an unknown route.
         BusyError: Another run of the same task is under way.
         NotReadyError: A task this one needs is not merged into the commit
-            the attempts start from. No attempt is made and nothing is
-            recorded.
+            the attempts start from, or an amendment that changes the scope
+            is proposed and names a requirement the task serves. No attempt
+            is made and nothing is recorded.
         TraceError: The task names a milestone of a project that has plan
             files, and the trace of that milestone has findings. No attempt is
             made and nothing is recorded.
@@ -1183,6 +1191,9 @@ def _run_task(project: Project, task_id: str, base: str | None, routes: list[str
     # This run holds the task's lock, so the board reports the task as
     # running; what stops the run is a need that is not met.
     unmet = [text for text in (board.unmet(need, base) for need in board.needs(task_id)) if text]
+    # A proposed amendment that changes the scope holds back the tasks that serve its requirements.
+    serves = tomllib.loads((project.lw / "tasks" / f"{task_id}.toml").read_text(encoding="utf-8")).get("serves", [])
+    unmet += [f"the answer to amendment {a}" for a in triage.holding(project.lw, [str(r) for r in serves])]
     if unmet:
         raise NotReadyError(f"task {task_id} cannot start: {'; '.join(unmet)}")
     _tell_board(board.claim, task_id)
@@ -1636,6 +1647,9 @@ def review_task(
 
     Returns:
         The review record. Its ``route`` is ``orchestrator`` for a takeover.
+        Its ``amendments`` lists the IDs of the amendments proposed for the
+        defects of the kind ``task gap``, one each, with the defect's text as
+        title and text, the task's requirements and no change of scope.
 
     Raises:
         FileNotFoundError: The task has no outcome yet.
@@ -1689,6 +1703,15 @@ def review_task(
         "defects": list(defects or []),
         "note": note,
     }
+    # A task gap is a fault of the specification or the task text, so it is also proposed as an amendment.
+    task_file = project.lw / "tasks" / f"{task_id}.toml"
+    serves = [str(r) for r in tomllib.loads(task_file.read_text(encoding="utf-8")).get("serves", [])] if task_file.is_file() else []
+    review["amendments"] = [
+        triage.propose_amendment(project.root, project.lw, text, text, serves, False, check_known=False)[0]
+        for defect in review["defects"]
+        if defect_kind(defect) == "task gap"
+        for text in [defect.partition(":")[2].strip()]
+    ]
     outcome.update(
         verdict=verdict,
         review_note=note,
@@ -1825,7 +1848,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns:
         The process exit status. It is one when a task given to ``run`` did
-        not pass or could not start, when ``trace`` finds a gap or cannot read the plan, when ``review`` refused the verdict, when a
+        not pass or could not start, when ``trace`` finds a gap or cannot read the plan, when ``triage`` cannot record what it is given, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
         or ``sync`` could not open the tracker or the tracker failed, and when ``queue --write``
         finds the markers of its region missing or cannot use the file. ``plan check`` prints one
@@ -1856,6 +1879,21 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"one defect that passed every check, as KIND: TEXT; repeatable. Kinds: {'; '.join(DEFECT_KINDS)}")
     review.add_argument("--attempt", type=int, help="number of the passing attempt under review, when it is not the latest run's")
     review.add_argument("--takeover", metavar="COMMIT", help="review work the orchestrator finished itself, held by this commit")
+    triage_cmd = sub.add_parser("triage", help="turn a finding into a draft task or a proposed amendment, or record the answer to one")
+    triage_sub = triage_cmd.add_subparsers(dest="triage_cmd", required=True)
+    defect = triage_sub.add_parser("defect", help="write a draft task for a defect found in the work of a task")
+    defect.add_argument("task", help="the task whose work has the defect")
+    defect.add_argument("--title", required=True)
+    defect.add_argument("--text", required=True)
+    amend = triage_sub.add_parser("amendment", help="propose a change to the specification, which has a gap or a conflict")
+    amend.add_argument("--title", required=True)
+    amend.add_argument("--text", required=True)
+    amend.add_argument("--requirement", action="append", default=[], metavar="ID", help="a requirement concerned; repeatable")
+    amend.add_argument("--scope", action="store_true", help="the change alters the scope: holds back the tasks of the requirements and asks the user")
+    answer = triage_sub.add_parser("answer", help="record the user's answer to a proposed amendment")
+    answer.add_argument("id")
+    answer.add_argument("decision", choices=["approve", "decline"])
+    answer.add_argument("--note", default="")
     sub.add_parser("reference", help="build the library documentation workers are pointed at")
     sub.add_parser("reviews", help="print the review log and the escaped-defect count")
     sub.add_parser("status", help="list task outcomes")
@@ -1882,6 +1920,20 @@ def main(argv: list[str] | None = None) -> int:
     project = load_project(root)
     if args.cmd == "plan":
         return plan.run(project.root, project.lw, args.plan_cmd)
+    if args.cmd == "triage":
+        try:
+            if args.triage_cmd == "defect":
+                print(triage.propose_defect(project.root, project.lw, args.task, args.title, args.text))
+            elif args.triage_cmd == "amendment":
+                name, left = triage.propose_amendment(project.root, project.lw, args.title, args.text, args.requirement, args.scope)
+                print("\n".join([name, *left]))
+            else:
+                left = triage.answer(project.root, project.lw, args.id, args.decision + "d", args.note)
+                print("\n".join([f"{args.id}: {args.decision}d", *left]))
+        except (ValueError, OSError) as exc:
+            print(f"lw triage {args.triage_cmd}: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.cmd == "trace":
         return trace.run(project.root, project.lw, args.milestone)
     if args.cmd == "run":
@@ -1916,7 +1968,8 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"lw review: {exc}", file=sys.stderr)
             return 1
-        print(f"{args.task}: {review['verdict']}, {len(review['defects'])} defects recorded")
+        proposed = f"; proposed amendment {', '.join(review['amendments'])}" if review["amendments"] else ""
+        print(f"{args.task}: {review['verdict']}, {len(review['defects'])} defects recorded{proposed}")
         return 0
     if args.cmd == "reference":
         if not project.reference:

@@ -30,7 +30,10 @@ is ever edited by this module.
     exit = ["`sh scripts/gate.sh` passes"]
     requirements = ["R-6A-1"]
 
-The `plan check` command reads both files and reports every fault it finds,
+A third file, `amendments.toml`, records proposed changes to the specification
+(see `triage`). `plan check` reports faults in it when it exists.
+
+The `plan check` command reads the files and reports every fault it finds,
 so that a person or the orchestrator can fix them in one pass. The `plan
 render` command writes the milestone table into the region `milestones` of
 the document file; see `regions`. Both are wired into `supervisor.main`.
@@ -52,6 +55,9 @@ STATES = ("done", "current", "planned")
 
 # How a requirement is validated: by a test the orchestrator wrote, or by a person.
 CHECKS = ("test", "hand")
+
+# The states of an amendment in `amendments.toml`, in the order it passes through them.
+AMENDMENT_STATUSES = ("proposed", "approved", "declined")
 
 # What a requirement's ID may look like.
 _ID_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9._-]*")
@@ -347,6 +353,49 @@ def _check_document(root: Path, ms: list[Milestone], top: dict, label: str, find
         findings.append(f"{document}: the milestone table is stale; run `lw plan render`")
 
 
+def _check_amendments(root: Path, lw: Path, known: set[str] | None, findings: list[str]) -> None:
+    """Adds the findings about `amendments.toml`, when the project has one.
+
+    Args:
+        root: The project's main checkout.
+        lw: The project's supervisor directory.
+        known: The requirement IDs `requirements.toml` defines, or None when
+            that file could not be read, which turns off the reference check.
+        findings: The list the findings are appended to.
+    """
+    path = lw / "amendments.toml"
+    if not path.is_file():
+        return
+    label = _label(root, path)
+    if not _is_tracked(root, label):
+        findings.append(f"{label}: not tracked by git; the plan must be kept in git")
+    try:
+        tables = _tables(root, path, _read_toml(root, path), "amendment")
+    except ValueError as exc:
+        findings.append(str(exc))
+        return
+    seen: set[str] = set()
+    reported: set[str] = set()
+    for index, table in enumerate(tables, start=1):
+        name = table.get("id")
+        if not isinstance(name, str) or not name.strip():
+            findings.append(f"{label}: amendment {index} has no id")
+            name = f"#{index}"
+        elif name in seen and name not in reported:
+            findings.append(f"{label}: amendment {name!r}: id is used more than once")
+            reported.add(name)
+        seen.add(name)
+        if table.get("status") not in AMENDMENT_STATUSES:
+            findings.append(f"{label}: amendment {name!r}: unknown status {table.get('status')!r}; use one of {', '.join(AMENDMENT_STATUSES)}")
+        wanted = table.get("requirements", [])
+        if not isinstance(wanted, list) or not all(isinstance(r, str) for r in wanted):
+            findings.append(f"{label}: amendment {name!r}: `requirements` must be a list of strings")
+        elif known is not None:
+            for req in wanted:
+                if req not in known:
+                    findings.append(f"{label}: amendment {name!r}: requirement {req!r} is not defined in requirements.toml")
+
+
 def check(root: Path, lw: Path) -> tuple[list[str], list[str]]:
     """Checks the project's plan files against each other and against git.
 
@@ -390,6 +439,7 @@ def check(root: Path, lw: Path) -> tuple[list[str], list[str]]:
         path = lw / name
         if path.is_file() and not _is_tracked(root, _label(root, path)):
             findings.append(f"{_label(root, path)}: not tracked by git; the plan must be kept in git")
+    _check_amendments(root, lw, {r.id for r in reqs} if reqs is not None else None, findings)
     if reqs is not None and ms is not None:
         named = {name for m in ms for name in m.requirements}
         notes.extend(f"note: requirement {r.id!r} is not named by any milestone" for r in reqs if r.id not in named)
