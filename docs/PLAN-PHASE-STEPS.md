@@ -1,6 +1,6 @@
 # PLAN-1 to PLAN-5: the steps
 
-**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0 and 4a are done; the others are not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
+**Status:** approved by Jim on 2026-11-27, with his addition of `README.md`. Steps 0, 4a and 4b are done; the others are not. It replaces `docs/PLANNING-LOOP-DRAFT.md` as the plan; that draft's evaluation of Kata is taken over in step 4a.
 
 **Order**, set by Jim: PLAN-4, PLAN-1, PLAN-2, PLAN-3, PLAN-5.
 
@@ -40,7 +40,7 @@
 **4a. Evaluate Kata (PLAN-4). Done 2026-11-27:** every check held; the block is in `MEASUREMENTS.md`. It changes one thing in 4b: a ticket is closed when the work is merged, not when it passes, because Kata frees a blocked ticket as soon as its blocker is closed. The step as planned: On a throwaway project, with `KATA_HOME` at `/mnt/win_f/llms/kata`, which SAFE-1 and SAFE-3 already allow: the five checks of the old draft, among them that `kata ready` hides a blocked issue and that state survives a supervisor killed in mid-task.
 *Result:* a dated block in `MEASUREMENTS.md` with what held and what did not, and a recommendation.
 
-**4b. Kata as a second backend.** `tracker = "files"` or `"kata"` in `project.toml`. The task file stays the task's definition, fixed in writing with its digest (CHK-1); Kata holds only state. The supervisor claims at the start, closes with the acceptance command as evidence on a pass, and labels the issue for review on a hand-off.
+**4b. Kata as a second backend. Built 2026-11-27** by a Sonnet subagent, reviewed and merged by the orchestrator; 11 tests in `tests/test_tracker_kata.py`. As built, the files stay the record and Kata is brought in line with them by `lw sync`; a ticket is closed at the merge. The step as planned: `tracker = "files"` or `"kata"` in `project.toml`. The task file stays the task's definition, fixed in writing with its digest (CHK-1); Kata holds only state. The supervisor claims at the start, closes with the acceptance command as evidence on a pass, and labels the issue for review on a hand-off.
 *Test:* the scenarios of step 0 and the kill of 4a run against both backends from one parametrised test; the Kata half is skipped where Kata is not installed.
 
 **4c. The queue from the tracker.** `lw queue` prints what is in progress, ready and waiting. `WORK_QUEUE.md` keeps a hand-written part for what is not a task.

@@ -91,7 +91,38 @@ export KATA_HOME=/mnt/win_f/llms/kata
 
 Without it Kata reads and writes `~/.kata`, which this system does not use.
 
-No real project keeps its tasks in Kata yet; that comes with step 4b of the plan. What is there now is the throwaway project of the evaluation, `pmb-kata-eval`, with ten sample tickets. These commands were run on it on 2026-11-27:
+A project keeps a ticket per task in Kata when its `.lw/project.toml` says so:
+
+```toml
+tracker = "kata"
+
+[kata]
+home = "/mnt/win_f/llms/kata"
+project = "my-project"
+```
+
+Then, from the project's directory:
+
+```bash
+../../bin/lw sync
+```
+
+It makes one ticket for each task file, links a task to the tasks it needs as blockers, and makes each ticket show its task's state. It prints what it changed, or `nothing to change`. The first run binds the directory to the Kata project: it writes a file `.kata.toml` there and adds a line to `.gitignore`. `../../bin/lw ready` runs the same sync and then prints the tasks that Kata offers as ready.
+
+How a ticket shows a task's state:
+
+| Task | Ticket |
+| --- | --- |
+| Running | Open, owned by `lw-supervisor` |
+| In review | Open, label `passed` |
+| Accepted | Open, label `accepted` |
+| Handed off, interrupted or rejected | Open, label `needs-review`, with a comment that says what it waits on |
+| Merged | Closed, with the merged commit as evidence |
+| Ready or blocked | Open, no label; Kata hides a blocked one from `kata ready` |
+
+The task and outcome files stay the record. When Kata is down a run goes on and prints a warning, and the next `lw sync` puts the tickets right.
+
+No real project uses this yet: the first will be `test-projects/turtle-2`. So far it is proved by scripted tests against a real Kata. What you can look at now is the throwaway project of the evaluation, `pmb-kata-eval`, with ten sample tickets. These commands were run on it on 2026-11-27:
 
 ```bash
 kata list --project pmb-kata-eval

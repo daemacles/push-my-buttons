@@ -2,7 +2,7 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 18:09 PST
+Last updated: 2026-11-27 18:22 PST
 
 ## In progress
 
@@ -10,7 +10,7 @@ Last updated: 2026-11-27 18:09 PST
 
 ## Queued, in this order
 
-1. PLAN-1 to PLAN-5 by the steps of `docs/PLAN-PHASE-STEPS.md`, approved by Jim on 2026-11-27. Steps 0 and 4a are done; Kata passed its evaluation (`MEASUREMENTS.md`). Step 4b is under way: a Sonnet subagent of the orchestrator's session builds it in a working copy of its own, and the orchestrator reviews and merges it. By Jim's decision of 2026-11-27 no local worker is used on this repository; they come back with `test-projects/turtle-2`. The `.lw/` set-up of this repository stays unused.
+1. PLAN-1 to PLAN-5 by the steps of `docs/PLAN-PHASE-STEPS.md`, approved by Jim on 2026-11-27. Steps 0 and 4a are done; Kata passed its evaluation (`MEASUREMENTS.md`). Steps 0, 4a and 4b are done. Next: step 4c, the task part of `WORK_QUEUE.md` generated from the tracker, then steps 1a and 1b; each goes to a Sonnet subagent with the orchestrator's brief and review. By Jim's decision of 2026-11-27 no local worker is used on this repository; they come back with `test-projects/turtle-2`. The `.lw/` set-up of this repository stays unused.
 2. turtle task t28: a good reload deletes the last-good copy of the script. Decided by Jim on 2026-11-27: the back-up is the user's business and the toy stays simple. Not started; it needs a task file, tests, a line in `test-projects/turtle-1/DECISIONS.md` and a change to step 2's note in `test-projects/turtle-1/MILESTONES.md`.
 3. The review of routing and the choice of models (spec OI-11), after the PLAN work. It is to try the llama.cpp build Unsloth's model pages use, which also answers for Strata's loop recovery that never fired. Figures: the block of milestone 6 in `MEASUREMENTS.md`.
 4. The `test-projects/turtle-2` rerun with Kata, after the routing review. It needs Jim's ruling on a write path for Kata's database, which defaults to `~/.kata`.
