@@ -110,7 +110,10 @@ def _sandbox(project: supervisor.Project) -> list[str]:
         return [f"missing: sandbox: {_one_line(str(exc))}"]
     if canary.exists():
         canary.unlink()
-        return ["missing: sandbox: a sandboxed command created a file inside the project"]
+        # The sandbox leaves the temporary directory writable for every
+        # command, so a project kept there is not confined at all.
+        why = "; the project is inside /tmp, which the sandbox leaves writable" if Path("/tmp") in root.resolve().parents else ""
+        return [f"missing: sandbox: a sandboxed command created a file inside the project{why}"]
     return ["ok: sandbox: it starts, and a sandboxed command cannot create a file inside the project"]
 
 
