@@ -780,6 +780,28 @@ def open_tracker(root: Path, lw: Path, kind: str = "files", kata: dict | None = 
     raise ValueError(f"unknown tracker {kind!r}: use 'files' or 'kata'")
 
 
+def _queue_sections(entries: list[TaskState], every_purpose: bool) -> tuple[list[tuple[str, list[TaskState]]], list[str]]:
+    """Groups a project's tasks by state for a queue listing.
+
+    Args:
+        entries: The tasks to report, as `FileTracker.tasks` lists them.
+        every_purpose: Whether measurement runs and review tasks are listed
+            too, or only counted.
+
+    Returns:
+        The states that have a task, in the order of `QUEUE_ORDER`, each with
+        its tasks, and the closing count lines.
+    """
+    left_out = 0 if every_purpose else sum(1 for e in entries if e.purpose != records.DEFAULT_PURPOSE)
+    if not every_purpose:
+        entries = [e for e in entries if e.purpose == records.DEFAULT_PURPOSE]
+    sections = [(state, group) for state in QUEUE_ORDER if (group := [e for e in entries if e.state == state])]
+    closing = [f"Merged: {sum(1 for e in entries if e.state == MERGED)} of {len(entries)} tasks."]
+    if left_out:
+        closing.append(f"Not listed: {left_out} measurement and review tasks.")
+    return sections, closing
+
+
 def queue_report(entries: list[TaskState], every_purpose: bool = False) -> str:
     """Writes the state of a project's tasks as a short text for a person.
 
@@ -794,20 +816,41 @@ def queue_report(entries: list[TaskState], every_purpose: bool = False) -> str:
         with one line per task giving its milestone and what it waits on.
         Merged tasks are only counted, in the closing line.
     """
-    left_out = 0 if every_purpose else sum(1 for e in entries if e.purpose != records.DEFAULT_PURPOSE)
-    if not every_purpose:
-        entries = [e for e in entries if e.purpose == records.DEFAULT_PURPOSE]
+    sections, closing = _queue_sections(entries, every_purpose)
     lines = []
-    for state in QUEUE_ORDER:
-        group = [e for e in entries if e.state == state]
-        if not group:
-            continue
+    for state, group in sections:
         lines.append(f"{state.capitalize()} ({len(group)}):")
         for e in group:
             milestone = f" [{e.milestone}]" if e.milestone else ""
             waiting = f"  waits on {e.waiting_on}" if e.waiting_on else ""
             lines.append(f"  {e.id}{milestone}{waiting}")
-    lines.append(f"Merged: {sum(1 for e in entries if e.state == MERGED)} of {len(entries)} tasks.")
-    if left_out:
-        lines.append(f"Not listed: {left_out} measurement and review tasks.")
-    return "\n".join(lines)
+    return "\n".join([*lines, *closing])
+
+
+def queue_markdown(entries: list[TaskState], every_purpose: bool = False) -> str:
+    """Writes the state of a project's tasks as Markdown for a document.
+
+    The text holds the same facts as `queue_report` and nothing that changes
+    between two calls on the same tasks, so that writing it into a file twice
+    changes the file once.
+
+    Args:
+        entries: The tasks to report, as `FileTracker.tasks` lists them.
+        every_purpose: Whether to list measurement runs and review tasks
+            too, as in `queue_report`.
+
+    Returns:
+        A bold line `**State (n)**` and a list of its tasks for each state
+        that has a task, then the closing count lines, each block separated
+        by an empty line. There is no line end after the last line.
+    """
+    sections, closing = _queue_sections(entries, every_purpose)
+    blocks = []
+    for state, group in sections:
+        items = []
+        for e in group:
+            milestone = f" [{e.milestone}]" if e.milestone else ""
+            waiting = f": waits on {e.waiting_on}" if e.waiting_on else ""
+            items.append(f"- {e.id}{milestone}{waiting}")
+        blocks.append("\n".join([f"**{state.capitalize()} ({len(group)})**", "", *items]))
+    return "\n\n".join([*blocks, *closing])

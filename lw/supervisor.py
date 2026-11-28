@@ -39,7 +39,7 @@ Usage:
     python3 -m lw.supervisor --project DIR reference
     python3 -m lw.supervisor --project DIR reviews
     python3 -m lw.supervisor --project DIR status
-    python3 -m lw.supervisor --project DIR queue [--all]
+    python3 -m lw.supervisor --project DIR queue [--all] [--write FILE]
     python3 -m lw.supervisor --project DIR ready
     python3 -m lw.supervisor --project DIR sync
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
@@ -66,7 +66,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lw import records, sandbox, tracker, worker
+from lw import records, regions, sandbox, tracker, worker
 
 # Routes that are a person or the orchestrator session, not a worker process.
 # A task that reaches one of them stops and waits there.
@@ -1786,7 +1786,8 @@ def main(argv: list[str] | None = None) -> int:
         The process exit status. It is one when a task given to ``run`` did
         not pass or could not start, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
-        or ``sync`` could not open the tracker or the tracker failed. ``sync`` prints
+        or ``sync`` could not open the tracker or the tracker failed, and when ``queue --write``
+        finds the markers of its region missing or cannot use the file. ``sync`` prints
         what it changed, or ``nothing to change``; ``ready`` syncs first and prints
         the names of the tasks the tracker offers. It is 130 when ``run``
         was interrupted from the keyboard or by SIGTERM; the task under way
@@ -1818,6 +1819,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="list task outcomes")
     queue = sub.add_parser("queue", help="list the tasks in flight, ready, blocked and waiting, with what each waits on")
     queue.add_argument("--all", action="store_true", help="list measurement runs and review tasks too")
+    queue.add_argument("--write", metavar="FILE", type=Path,
+                       help="write the queue as Markdown into the region `queue PROJECT` of FILE, taken from the current directory, in place of printing it")
     sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after a sync")
     sub.add_parser("sync", help="bring the tracker in line with the task and outcome files, and print what changed")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
@@ -1883,7 +1886,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("queue", "ready", "sync"):
         try:
             board = _open_board(project)
-            if args.cmd == "queue":
+            if args.cmd == "queue" and args.write:
+                name = f"queue {project.root.name}"
+                changed = regions.write_region(args.write, name, tracker.queue_markdown(board.tasks(), args.all))
+                print(f"{args.write}: region '{name}' {'changed' if changed else 'unchanged'}")
+            elif args.cmd == "queue":
                 print(tracker.queue_report(board.tasks(), args.all))
             elif args.cmd == "sync":
                 lines = board.sync()
@@ -1894,7 +1901,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"sync: {line}", file=sys.stderr)
                 for entry in board.ready():
                     print(entry.id)
-        except (tracker.TrackerError, ValueError) as exc:
+        except (tracker.TrackerError, ValueError, OSError) as exc:
             print(f"lw {args.cmd}: {exc}", file=sys.stderr)
             return 1
         return 0
