@@ -40,6 +40,7 @@ Usage:
     python3 -m lw.supervisor --project DIR reviews
     python3 -m lw.supervisor --project DIR status
     python3 -m lw.supervisor --project DIR queue [--all] [--write FILE]
+    python3 -m lw.supervisor --project DIR plan check
     python3 -m lw.supervisor --project DIR ready
     python3 -m lw.supervisor --project DIR sync
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
@@ -66,7 +67,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lw import records, regions, sandbox, tracker, worker
+from lw import plan, records, regions, sandbox, tracker, worker
 
 # Routes that are a person or the orchestrator session, not a worker process.
 # A task that reaches one of them stops and waits there.
@@ -1787,7 +1788,8 @@ def main(argv: list[str] | None = None) -> int:
         not pass or could not start, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
         or ``sync`` could not open the tracker or the tracker failed, and when ``queue --write``
-        finds the markers of its region missing or cannot use the file. ``sync`` prints
+        finds the markers of its region missing or cannot use the file. ``plan check`` prints one
+        line per finding and returns one when there is any; ``sync`` prints
         what it changed, or ``nothing to change``; ``ready`` syncs first and prints
         the names of the tasks the tracker offers. It is 130 when ``run``
         was interrupted from the keyboard or by SIGTERM; the task under way
@@ -1821,6 +1823,8 @@ def main(argv: list[str] | None = None) -> int:
     queue.add_argument("--all", action="store_true", help="list measurement runs and review tasks too")
     queue.add_argument("--write", metavar="FILE", type=Path,
                        help="write the queue as Markdown into the region `queue PROJECT` of FILE, taken from the current directory, in place of printing it")
+    plan_cmd = sub.add_parser("plan", help="check the requirements file")
+    plan_cmd.add_argument("plan_cmd", choices=["check"], help="check: print every fault of the plan")
     sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after a sync")
     sub.add_parser("sync", help="bring the tracker in line with the task and outcome files, and print what changed")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
@@ -1834,6 +1838,8 @@ def main(argv: list[str] | None = None) -> int:
         init_project(root)
         return 0
     project = load_project(root)
+    if args.cmd == "plan":
+        return plan.run(project.root, project.lw, args.plan_cmd)
     if args.cmd == "run":
         ok = True
         # Resolved once, so every task of this run starts from the same commit
