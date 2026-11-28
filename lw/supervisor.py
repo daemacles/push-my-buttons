@@ -40,7 +40,7 @@ Usage:
     python3 -m lw.supervisor --project DIR reviews
     python3 -m lw.supervisor --project DIR status
     python3 -m lw.supervisor --project DIR queue [--all] [--write FILE]
-    python3 -m lw.supervisor --project DIR plan check
+    python3 -m lw.supervisor --project DIR plan check|render
     python3 -m lw.supervisor --project DIR ready
     python3 -m lw.supervisor --project DIR sync
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
@@ -1789,7 +1789,7 @@ def main(argv: list[str] | None = None) -> int:
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
         or ``sync`` could not open the tracker or the tracker failed, and when ``queue --write``
         finds the markers of its region missing or cannot use the file. ``plan check`` prints one
-        line per finding and returns one when there is any; ``sync`` prints
+        line per finding and returns one when there is any; ``plan render`` returns one when it cannot write the table. ``sync`` prints
         what it changed, or ``nothing to change``; ``ready`` syncs first and prints
         the names of the tasks the tracker offers. It is 130 when ``run``
         was interrupted from the keyboard or by SIGTERM; the task under way
@@ -1823,8 +1823,8 @@ def main(argv: list[str] | None = None) -> int:
     queue.add_argument("--all", action="store_true", help="list measurement runs and review tasks too")
     queue.add_argument("--write", metavar="FILE", type=Path,
                        help="write the queue as Markdown into the region `queue PROJECT` of FILE, taken from the current directory, in place of printing it")
-    plan_cmd = sub.add_parser("plan", help="check the requirements file")
-    plan_cmd.add_argument("plan_cmd", choices=["check"], help="check: print every fault of the plan")
+    plan_cmd = sub.add_parser("plan", help="check the requirements and milestones files, or write the milestone table into its document")
+    plan_cmd.add_argument("plan_cmd", choices=["check", "render"], help="check: print every fault of the plan; render: write the table")
     sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after a sync")
     sub.add_parser("sync", help="bring the tracker in line with the task and outcome files, and print what changed")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
