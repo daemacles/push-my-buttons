@@ -458,3 +458,11 @@ Nothing else held the work back. No worker ran, so there is nothing to report fr
 - Changed: the server runs on `serving/strata-qwen36-4090-120k.json`, the 98,304-token config with `--max-context 122880`; turtle's `fast` route is told 112,000. Expected, not measured: compaction near 77,000 to 90,000 tokens.
 - Measured after the restart: `/v1/models` shows the model loaded with a context of 122,880; `/settings` shows temperature 0.1, top_p 0.95, top_k 20, reasoning effort high; the RTX 4090 holds 23,569 of 24,564 MiB with the desktop running. Command: `.venv/bin/python serve/server.py --engine strata --config <config> --port 8082` from Strata's `terminal` directory.
 - Not measured: the speed of long turns at this size. At 131,072 tokens they fell to 9 to 10 tokens a second in a long conversation, and at 98,304 to 14 to 16. The first task on the route will show both figures; `fast` still has the 4-hour limit of an unmeasured route.
+
+## Both servers set to temperature 0.6 (2026-11-27)
+
+- Why: Jim's instruction. No reason was given and none is recorded here.
+- Changed: `temperature` is 0.6 in `serving/strata-q8-ada.shared-settings.json` and `serving/strata-qwen36-4090-120k.shared-settings.json`, and both servers were restarted on their configs. Turtle's routes `fast`, `local` and `local-review` now require 0.6; the routes `fast-t1`, `local-t1` and `fast-t06` are unchanged.
+- Measured after the restart, both loaded within 200 s: port 8082 shows the fast model at a context of 122,880 with temperature 0.6, top_p 0.95, top_k 20, reasoning effort high; port 8080 shows the large model at 131,072 with temperature 0.6, top_p 0.95, top_k 30, reasoning effort high. The cards hold 23,579, 19,496 and 19,640 MiB.
+- What is known of 0.6 from earlier blocks: the fast model ran three tasks of milestone 4 at 0.6, passed two at its first attempt and repeated itself in long thinking in one of the three, against 11 of 14 attempts at 0.1. That run had Strata's loop recovery switched on, which never fired; the present config does not switch it on. The large model has not run at 0.6.
+- The fast route now differs from milestones 3 to 5 in three things at once: temperature, the server's context and the context a worker is told. A change in its yield cannot be put down to one of them.

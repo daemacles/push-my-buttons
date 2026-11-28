@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 29)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 30)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -78,7 +78,7 @@ Jim chose this layout on 2026-11-22: a small fast model on the RTX 4090 as the f
 - To check a server: `curl -s localhost:PORT/v1/models` shows the model id with `"status": {"value": "loaded"}` and the context size.
 - To stop a server: send SIGTERM to its `serve/server.py` process and to the `engine/strata` process beside it.
 - Logs: the orchestrator sends a server's output to `runs/servers/<port>.out`. Strata writes per-request speeds to the `log` path of the config.
-- Sampling: a worker's request names no sampling values, so the server's shared settings decide them. Both servers hold temperature 0.1, top_p 0.95 and reasoning effort high; top_k is 20 on the fast server and 30 on the large one. Jim set these on 2026-11-23. They are kept in the `.shared-settings.json` file beside each config, and `GET /settings` shows them. The fast model's own presence penalty of 1.5 still applies.
+- Sampling: a worker's request names no sampling values, so the server's shared settings decide them. Both servers hold temperature 0.6, top_p 0.95 and reasoning effort high; top_k is 20 on the fast server and 30 on the large one. Jim set 0.6 on 2026-11-27; the temperature was 0.1 from 2026-11-23, which is what milestones 3 to 5 of the first project ran at, and no task of the large model has run at 0.6. They are kept in the `.shared-settings.json` file beside each config, and `GET /settings` shows them. The fast model's own presence penalty of 1.5 still applies.
 - The fast model's context is being adjusted from run to run (OI-7). The context a route's workers are told, `context_tokens` in a project's settings, must stay below what the server holds.
 - The monitors use memory of the RTX 4090 (OI-5).
 
@@ -258,7 +258,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 15:58 PST.
+**Last updated:** 2026-11-27 17:09 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -527,3 +527,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 27 | 2026-11-27 | Section 2 states first-pass yield by route from milestone 6's report. Two supervisor changes approved by Jim on 2026-11-27 are recorded in Appendix A: a task file states a purpose that is copied into every attempt record and can be queried, and a recorded defect carries a kind. No requirement changed. |
 | 28 | 2026-11-27 | Jim's decisions after the first project's last milestone. SAFE-7 relaxed: the orchestrator may merge completed integration work to main and reports it; OI-9 is settled and removed. The order of work is PLAN-1 to PLAN-5, then the routing review (OI-11, with a trial of the llama.cpp build Unsloth uses), then `turtle2`. Section 2 names `TURTLE_SPEC.md` again, with `turtle/SPEC.md` as its copy. Appendix A follows SAFE-7. |
 | 29 | 2026-11-27 | The fast model serves a 122,880-token context and its workers are told 112,000, at Jim's direction, to move the point where a worker compacts towards 80,000 tokens. Section 2 and OI-7 updated. No requirement changed. |
+| 30 | 2026-11-27 | Both model servers hold temperature 0.6, set by Jim. Section 2 updated. No requirement changed. |
