@@ -41,6 +41,7 @@ Usage:
     python3 -m lw.supervisor --project DIR status
     python3 -m lw.supervisor --project DIR queue [--all]
     python3 -m lw.supervisor --project DIR ready
+    python3 -m lw.supervisor --project DIR sync
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
 """
 
@@ -61,7 +62,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,6 +113,16 @@ allowed_tools = ["Read", "Edit", "Write", "Grep", "Glob", "Bash"]
 
 # A line of gate output that matches this pattern names one failing test.
 fail_line = "^(FAILED|ERROR) "
+
+# Where task state is kept besides the task and outcome files: "files" keeps
+# nothing more, "kata" keeps one ticket per task in the Kata issue tracker.
+# `lw sync` brings the tickets in line with the files and `lw ready` asks Kata.
+# With "kata", the [kata] table below is required.
+tracker = "files"
+
+# [kata]
+# home = "~/lw-kata"        # the directory passed to Kata as KATA_HOME
+# project = "my-project"    # the Kata project that holds the tickets
 
 [bounds]
 max_turns = 40
@@ -199,6 +210,10 @@ class Project:
         models: Further locally served models by route name, each with an
             address and a model id.
         fake_routes: Stand-in worker commands by route name. Tests set these.
+        tracker: Which tracker keeps the state of the tasks, ``files`` or
+            ``kata``; see `tracker.open_tracker`.
+        kata: The ``[kata]`` table: the Kata home directory ``home`` and the
+            Kata project name ``project``. Read only when `tracker` is ``kata``.
     """
 
     root: Path
@@ -218,6 +233,8 @@ class Project:
     local: dict = field(default_factory=dict)
     models: dict = field(default_factory=dict)
     fake_routes: dict = field(default_factory=dict)
+    tracker: str = "files"
+    kata: dict = field(default_factory=dict)
 
     @property
     def lw(self) -> Path:
@@ -363,6 +380,8 @@ def load_project(root: Path) -> Project:
         project.local = data.get("local", {})
         project.models = data.get("models", {})
         project.fake_routes = data.get("fake_routes", {})
+        project.tracker = str(data.get("tracker", "files"))
+        project.kata = data.get("kata", {})
     return project
 
 
@@ -1080,17 +1099,52 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
         return _run_task(project, task_id, base, routes)
 
 
+def _open_board(project: Project) -> tracker.FileTracker:
+    """Opens the tracker the project's settings name.
+
+    Args:
+        project: The project whose settings say which tracker to use.
+
+    Returns:
+        The tracker.
+
+    Raises:
+        ValueError: The settings name no such tracker or leave out what it needs.
+    """
+    return tracker.open_tracker(project.root, project.lw, project.tracker, project.kata)
+
+
+def _tell_board(report: Callable[..., None], task_id: str, *args: str) -> None:
+    """Passes a run's progress to the tracker without letting a tracker fault stop the run.
+
+    Args:
+        report: The tracker call to make: its `claim`, `close` or `needs_review`.
+        task_id: The task's name.
+        *args: The further arguments of that call.
+
+    Side effects:
+        Prints one warning line to standard error when the tracker fails.
+    """
+    try:
+        report(task_id, *args)
+    except tracker.TrackerError as exc:
+        # The task and outcome files are the record and the supervisor has
+        # written them, so a tracker that is down must not fail or interrupt
+        # the run. A later `lw sync` brings the tracker in line again.
+        print(f"lw run: warning: the tracker did not record {task_id}: {exc}; `lw sync` repairs it", file=sys.stderr)
+
+
 def _run_task(project: Project, task_id: str, base: str | None, routes: list[str] | None) -> dict:
     """Does the work of `run_task` while the caller holds the task's lock."""
     task = load_task(project, task_id)
     base = _git(project.root, "rev-parse", base or "HEAD").strip()
-    board = tracker.FileTracker(project.root, project.lw)
+    board = _open_board(project)
     # This run holds the task's lock, so the board reports the task as
     # running; what stops the run is a need that is not met.
     unmet = [text for text in (board.unmet(need, base) for need in board.needs(task_id)) if text]
     if unmet:
         raise NotReadyError(f"task {task_id} cannot start: {'; '.join(unmet)}")
-    board.claim(task_id)
+    _tell_board(board.claim, task_id)
     base_record = baseline(project, base)
     store = project.lw / "records" / "attempts.jsonl"
     run_dir = project.lw / "runs" / task.id
@@ -1214,14 +1268,14 @@ def _run_task(project: Project, task_id: str, base: str | None, routes: list[str
             records.append(store, rec)
         outcome.update(state="interrupted", waiting_on="orchestrator", check_failed="interrupted")
         _save()
-        board.needs_review(task_id, "interrupted")
+        _tell_board(board.needs_review, task_id, "interrupted")
         raise
 
     _save()
     if outcome.get("state") == "passed":
-        board.close(task_id, f"commit {outcome.get('commit', '')}")
+        _tell_board(board.close, task_id, f"commit {outcome.get('commit', '')}")
     else:
-        board.needs_review(task_id, outcome.get("check_failed", ""))
+        _tell_board(board.needs_review, task_id, outcome.get("check_failed", ""))
     return outcome
 
 
@@ -1730,8 +1784,11 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns:
         The process exit status. It is one when a task given to ``run`` did
-        not pass or could not start, when ``review`` refused the verdict, and when a
-        ``reference`` command failed or none is set. It is 130 when ``run``
+        not pass or could not start, when ``review`` refused the verdict, when a
+        ``reference`` command failed or none is set, and when ``queue``, ``ready``
+        or ``sync`` could not open the tracker or the tracker failed. ``sync`` prints
+        what it changed, or ``nothing to change``; ``ready`` syncs first and prints
+        the names of the tasks the tracker offers. It is 130 when ``run``
         was interrupted from the keyboard or by SIGTERM; the task under way
         then has an outcome and the tasks after it are not started.
         Otherwise it is zero.
@@ -1761,7 +1818,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="list task outcomes")
     queue = sub.add_parser("queue", help="list the tasks in flight, ready, blocked and waiting, with what each waits on")
     queue.add_argument("--all", action="store_true", help="list measurement runs and review tasks too")
-    sub.add_parser("ready", help="print the names of the tasks that can start now, one per line")
+    sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after a sync")
+    sub.add_parser("sync", help="bring the tracker in line with the task and outcome files, and print what changed")
     query = sub.add_parser("query", help="summarise attempts by route and kind of task")
     query.add_argument("--route")
     query.add_argument("--kind")
@@ -1822,13 +1880,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "reviews":
         print(reviews_report(project))
         return 0
-    if args.cmd in ("queue", "ready"):
-        board = tracker.FileTracker(project.root, project.lw)
-        if args.cmd == "queue":
-            print(tracker.queue_report(board.tasks(), args.all))
-        else:
-            for entry in board.ready():
-                print(entry.id)
+    if args.cmd in ("queue", "ready", "sync"):
+        try:
+            board = _open_board(project)
+            if args.cmd == "queue":
+                print(tracker.queue_report(board.tasks(), args.all))
+            elif args.cmd == "sync":
+                lines = board.sync()
+                print("\n".join(lines) if lines else "nothing to change")
+            else:
+                # What the sync changed goes to standard error, so that standard output holds the task names alone.
+                for line in board.sync():
+                    print(f"sync: {line}", file=sys.stderr)
+                for entry in board.ready():
+                    print(entry.id)
+        except (tracker.TrackerError, ValueError) as exc:
+            print(f"lw {args.cmd}: {exc}", file=sys.stderr)
+            return 1
         return 0
     if args.cmd == "status":
         for path in sorted((project.lw / "outcomes").glob("*.json")):
