@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 32)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 33)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -176,7 +176,7 @@ These state outcomes. The mechanisms are yours to choose (section 4).
   You MUST NOT make such a change yourself. When there is nothing to list, the report MUST say so. The same applies to what workers ran into, as far as their transcripts and failed checks show it.
 
 ### Next phase: planning and tracking (do not build yet)
-PLAN-1 to PLAN-5 are the next phase of the system and complete it. They were held back until milestones 4 to 6 of the first project were done, which they are since 2026-11-27, so the heading's "do not build yet" now means: not before Jim has approved a plan for them (HOW-1). Until they are built the orchestrator does this work by hand (A.1).
+PLAN-1 to PLAN-5 are the next phase of the system and complete it. They were held back until milestones 4 to 6 of the first project were done, which they are since 2026-11-27, so the heading's "do not build yet" now means: not before Jim has approved a plan for them (HOW-1). Until they are built the orchestrator does this work by hand (A.1). They are built by Claude alone, by Jim's decision of 2026-11-27: the orchestrator plans and reviews each step and gives the coding to a Sonnet subagent of its own session, and no local worker is used on this repository. ROLE-2 does not apply to this work. The reason is measured: a worker's sandbox cannot start a sandbox, so most of the supervisor's tests fail inside it. Local workers are used again when the first project is rebuilt as `test-projects/turtle-2`.
 - PLAN-1. Each project keeps in git: a spec with stable requirement IDs, an ordered list of milestones with exit criteria, and a record of design decisions.
 - PLAN-2. Only the current milestone is decomposed into tasks, with dependencies between them, and every requirement in it traces to a task and a test.
 - PLAN-3. Something unanticipated found in testing becomes a new task if it is a defect, or a proposed spec amendment if the spec has a gap or conflict. Amendments that change scope wait for Jim.
@@ -260,7 +260,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 17:52 PST.
+**Last updated:** 2026-11-27 18:09 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -484,6 +484,7 @@ Measured on the first project.
 | Serving layout (was OI-1) | Turn 6 ("trial run"); Jim's decision after the night run of 2026-11-22 | USER |
 | Orchestrator model (was OI-2), plan fact | Review comment on draft 3 ("switched to the Max plan, Fable is included") | USER |
 | First project (was OI-3) | Turn 5 (left blank); turn 12; Jim's choice after the night run of 2026-11-22 | USER |
+| Who builds PLAN-1 to PLAN-5 | Jim, 2026-11-27: "Forget about using local workers to finish PushMyButtons. Stick to Claude, and farm out what you can to Sonnet with Fable (this session) as the orchestrator. Don't use local workers until we test the new stuff on turtle2." | USER |
 | DOC-4; the steps of the planning phase | Jim, 2026-11-27: "I would like introspection into progress without having to ask you. Add a README.md in the toplevel that explains how to do typical things"; plan approved with that addition | USER; the wording of DOC-4 is the orchestrator's |
 | DOC-1 to DOC-3 | Jim, 2026-11-22, after reading the first architecture appendix: he needs the overview to know where to start on escalated issues; wording approved by him | USER |
 | Other large models (was OI-4), now OI-8 | Jim's instruction after the night run of 2026-11-22 to wait; his requests of 2026-11-24 and 2026-11-25 to measure four of them; his instruction of 2026-11-25 to put tuning off | USER |
@@ -537,3 +538,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 30 | 2026-11-27 | Both model servers hold temperature 0.6, set by Jim. Section 2 updated. No requirement changed. |
 | 31 | 2026-11-27 | Jim approved the steps for PLAN-1 to PLAN-5 and asked for a top-level README: DOC-4 added with its verification. Step 0 is built and recorded in Appendix A: task state read from the supervisor's files, `needs` between tasks, `lw queue` and `lw ready`. Section 7 states the order PLAN-4 first. |
 | 32 | 2026-11-27 | The first project is at `test-projects/turtle-1`, moved and frozen by Jim; its rerun will be `test-projects/turtle-2`. Kata evaluated (step 4a): section 2 and A.1 updated. No requirement changed. |
+| 33 | 2026-11-27 | The planning phase is built by Claude alone, by Jim's decision: the orchestrator with Sonnet subagents, and no local worker until `test-projects/turtle-2`. Section 3 and the ledger updated. No requirement changed. |
