@@ -1,0 +1,66 @@
+# Supervisor settings for this project, which is the supervisor's own
+# repository. Workers cannot change this file. The program that runs and
+# checks a task is the one in the main checkout, so do not edit `lw/` there
+# while a run is under way.
+
+# Commands that must not get worse. Each runs in the task's working copy.
+# PYTHONPATH is cleared because `bin/lw` sets it to the main checkout, and the
+# tests must import the working copy's `lw`.
+regression = ["env -u PYTHONPATH python3 -m pytest -q -p no:cacheprovider tests"]
+
+# Paths no worker may change, as glob patterns relative to the project root.
+# The .lw directory is always protected.
+protected = ["SPEC-local-worker.md", "AGENTS.md", "CLAUDE.md", "HANDOFF.md", "MEASUREMENTS.md", "PERMUTATIONS.md", "WORK_QUEUE.md", "TURTLE_SPEC.md", "docs/*", "bin/*", "serving/*", "tests/fake_worker.py", "tests/test_supervisor.py", ".gitignore", "*.toml"]
+
+tool_dirs = []
+
+# Paths workers and gate commands must not read. Jim enters such a path
+# himself (SAFE-9); the files that are off limits are named in the rules file.
+hidden = []
+
+# Text added to every worker's prompt. Workers do not load AGENTS.md themselves.
+rules_file = ".lw/rules.md"
+
+reference = []
+
+# The large model goes first: under the conditions of the first project's
+# later milestones it passed 7 of 10 first attempts and the fast model 4 of 8
+# (`MEASUREMENTS.md`, milestone 6). "orchestrator" and "jim" are hand-offs.
+routes = ["local", "orchestrator", "jim"]
+attempts_per_route = 2
+
+allowed_tools = ["Read", "Edit", "Write", "Grep", "Glob", "Bash"]
+
+# A line of gate output that matches this pattern names one failing test.
+fail_line = "^(FAILED|ERROR) "
+
+[bounds]
+max_turns = 80
+timeout_s = 3600
+stall_turns = 15
+repeat_calls = 3
+idle_s = 600
+max_changed_lines = 800
+gate_timeout_s = 900
+
+[gates]
+# The documentation gate of `docs/COMMENTING.md` section 8.
+acceptance = ["/mnt/win_f/llms/build-bench/target/release/ruff check ."]
+
+[routing]
+window = 10
+min_yield = 0.5
+close_review_every = 5
+gate_retries = 1
+
+[local]
+base_url = "http://localhost:8080"
+model = "qwen3.8-flash-next-unsloth-q8_0"
+expect = { temperature = 0.6 }
+
+[models.fast]
+base_url = "http://localhost:8082"
+model = "qwen3.6-35b-a3b-ud-q4_k_xl"
+# Must stay below the context the server holds; see `SPEC-local-worker.md` section 2.
+context_tokens = 112000
+expect = { temperature = 0.6 }

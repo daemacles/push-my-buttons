@@ -489,3 +489,13 @@ Step 4a of `docs/PLAN-PHASE-STEPS.md`. Kata v0.23.0, commit dab18320, with `KATA
 - Not tried: two supervisor runs claiming at once, `kata wait`, hooks, the terminal browser `kata tui` and the web page `kata ui`.
 - Left behind: the project `pmb-kata-eval` with its ten tickets stays in the database as the example the README uses. The daemon was stopped with `kata daemon stop`.
 - Recommendation: build step 4b. Kata did everything the loop needs of a tracker, refused a close without evidence, and lost nothing when its daemon was killed.
+
+## This repository set up as a project; what the worker sandbox does not allow (2026-11-27)
+
+Done for step 4b of `docs/PLAN-PHASE-STEPS.md`, which was to be the first task a local worker builds in the supervisor's own repository. No worker ran.
+
+- Set up: `.lw/project.toml` and `.lw/rules.md` in this repository, written by hand, then `bin/lw init`. The regression command is the supervisor's test suite, the gate is the doc linter, and the large model is the first route.
+- Kata inside the sandbox: its daemon did not start, with `mkdir /run/user/1000/kata/...: read-only file system`. With `XDG_RUNTIME_DIR` and `KATA_HOME` both set to directories under `/tmp` it started, bound a project, answered `kata ready` and stopped. A test that uses Kata has to set both.
+- A sandbox inside the sandbox is refused: `bwrap: No permissions to create a new namespace`. The supervisor's tests start scripted workers, each in a sandbox of its own, so inside a worker's sandbox 36 of the 49 tests fail and 10 pass; the run then ended on an interrupt raised by the test that sends SIGTERM, before the last 3. Outside the sandbox all 49 pass.
+- What follows. A worker in this repository cannot run the tests that prove the supervisor, and neither can the supervisor's regression check, which runs in the same sandbox. Tests that start no worker do run there.
+- A fault seen on the way and not looked into: `bin/lw init` recorded the baseline of that command as exit status 1 with no failing line, where a run of the same command by hand in a fresh working copy inside the sandbox printed 36 lines starting with `FAILED`. With an empty baseline every one of those failures would be charged to a worker's task.
