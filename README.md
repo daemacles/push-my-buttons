@@ -15,7 +15,7 @@ cd ~/programming/push-my-buttons/test-projects/turtle-1
 ```
 
 ```bash
-../bin/lw queue
+../../bin/lw queue
 ```
 
 It lists the project's tasks by state, each with what it waits on, and counts the merged ones:
@@ -31,7 +31,7 @@ It lists the project's tasks by state, each with what it waits on, and counts th
 | Interrupted | Its run was stopped by hand. |
 | Rejected | The review rejected the work. |
 
-Measurement runs and review tasks are left out and counted in the last line; `../bin/lw queue --all` lists them too. `../bin/lw ready` prints only the names of the tasks that can start, one per line.
+Measurement runs and review tasks are left out and counted in the last line; `../../bin/lw queue --all` lists them too. `../../bin/lw ready` prints only the names of the tasks that can start, one per line.
 
 A task is queued behind another by a `needs` entry in its task file, `.lw/tasks/<task>.toml`. `lw run` refuses a task whose needs are not merged.
 
@@ -48,7 +48,7 @@ It prints the worker's thinking, tool calls and results as they are written, wit
 **What happened to each task**
 
 ```bash
-../bin/lw status
+../../bin/lw status
 ```
 
 One line per task that has run: its state, who it waits on, and the result of every attempt by route.
@@ -56,7 +56,7 @@ One line per task that has run: its state, who it waits on, and the result of ev
 **What the reviews found**
 
 ```bash
-../bin/lw reviews
+../../bin/lw reviews
 ```
 
 The review log as a table, then how many reviewed tasks had a defect that every check passed, and the defects by kind.
@@ -64,7 +64,7 @@ The review log as a table, then how many reviewed tasks had a defect that every 
 **How each route has done**
 
 ```bash
-../bin/lw query --purpose project
+../../bin/lw query --purpose project
 ```
 
 Attempts, passes, first-pass yield, time and tokens per route and kind of task, as JSON. `--route` and `--kind` narrow it.
@@ -120,10 +120,10 @@ The first Kata command starts a small background program, the daemon, which stay
 The orchestrator does this; you can too.
 
 ```bash
-../bin/lw run TASK
+../../bin/lw run TASK
 ```
 
-It exits 0 only when the task passed. Passed work is on the branch `lw/TASK-aN` and is not merged. `../bin/lw review TASK accept --note "..." --defect "KIND: TEXT"` records the review; the kinds are wrong behaviour, wrong interface, comment, unneeded code and task gap.
+It exits 0 only when the task passed. Passed work is on the branch `lw/TASK-aN` and is not merged. `../../bin/lw review TASK accept --note "..." --defect "KIND: TEXT"` records the review; the kinds are wrong behaviour, wrong interface, comment, unneeded code and task gap.
 
 ## Where things are
 
