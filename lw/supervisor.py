@@ -41,6 +41,7 @@ Usage:
     python3 -m lw.supervisor --project DIR status
     python3 -m lw.supervisor --project DIR queue [--all] [--write FILE]
     python3 -m lw.supervisor --project DIR plan check|render
+    python3 -m lw.supervisor --project DIR trace [--milestone ID]
     python3 -m lw.supervisor --project DIR ready
     python3 -m lw.supervisor --project DIR sync
     python3 -m lw.supervisor --project DIR query [--route R] [--kind K]
@@ -67,7 +68,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lw import plan, records, regions, sandbox, tracker, worker
+from lw import plan, records, regions, sandbox, trace, tracker, worker
 
 # Routes that are a person or the orchestrator session, not a worker process.
 # A task that reaches one of them stops and waits there.
@@ -442,6 +443,41 @@ class BusyError(RuntimeError):
 
 class NotReadyError(RuntimeError):
     """Raised when a task is asked to run while a task it needs is not merged."""
+
+
+class TraceError(RuntimeError):
+    """Raised when a task is asked to run while the trace of its milestone has findings.
+
+    The message lists the findings, or says why the plan could not be traced.
+    """
+
+
+def _require_trace(project: Project, task_id: str) -> None:
+    """Refuses a task whose milestone has a requirement without a task or a test.
+
+    A project without both plan files, a task that names no milestone and a
+    task whose purpose is not `project` are not asked for a trace.
+
+    Args:
+        project: The project.
+        task_id: The task's name.
+
+    Raises:
+        TraceError: The trace of the task's milestone has a finding, or the
+            plan files or task files cannot be read.
+    """
+    data = tomllib.loads((project.lw / "tasks" / f"{task_id}.toml").read_text(encoding="utf-8"))
+    milestone = data.get("milestone")
+    if not milestone or data.get("purpose", records.DEFAULT_PURPOSE) != records.DEFAULT_PURPOSE:
+        return
+    if not ((project.lw / "requirements.toml").is_file() and (project.lw / "milestones.toml").is_file()):
+        return
+    try:
+        findings = trace.trace(project.root, project.lw, str(milestone))[0]
+    except (ValueError, OSError) as exc:
+        raise TraceError(f"task {task_id} cannot start: the plan cannot be traced: {exc}") from exc
+    if findings:
+        raise TraceError(f"task {task_id} cannot start: the trace of milestone {milestone} has findings: " + "; ".join(findings))
 
 
 @contextlib.contextmanager
@@ -1090,6 +1126,9 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
         NotReadyError: A task this one needs is not merged into the commit
             the attempts start from. No attempt is made and nothing is
             recorded.
+        TraceError: The task names a milestone of a project that has plan
+            files, and the trace of that milestone has findings. No attempt is
+            made and nothing is recorded.
         KeyboardInterrupt: The run was interrupted. Before this is raised
             again, the worker is stopped, the attempt under way is recorded
             with the failed check ``interrupted`` and a patch of its work,
@@ -1138,6 +1177,7 @@ def _tell_board(report: Callable[..., None], task_id: str, *args: str) -> None:
 def _run_task(project: Project, task_id: str, base: str | None, routes: list[str] | None) -> dict:
     """Does the work of `run_task` while the caller holds the task's lock."""
     task = load_task(project, task_id)
+    _require_trace(project, task_id)
     base = _git(project.root, "rev-parse", base or "HEAD").strip()
     board = _open_board(project)
     # This run holds the task's lock, so the board reports the task as
@@ -1785,7 +1825,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns:
         The process exit status. It is one when a task given to ``run`` did
-        not pass or could not start, when ``review`` refused the verdict, when a
+        not pass or could not start, when ``trace`` finds a gap or cannot read the plan, when ``review`` refused the verdict, when a
         ``reference`` command failed or none is set, and when ``queue``, ``ready``
         or ``sync`` could not open the tracker or the tracker failed, and when ``queue --write``
         finds the markers of its region missing or cannot use the file. ``plan check`` prints one
@@ -1823,6 +1863,8 @@ def main(argv: list[str] | None = None) -> int:
     queue.add_argument("--all", action="store_true", help="list measurement runs and review tasks too")
     queue.add_argument("--write", metavar="FILE", type=Path,
                        help="write the queue as Markdown into the region `queue PROJECT` of FILE, taken from the current directory, in place of printing it")
+    trace_cmd = sub.add_parser("trace", help="check that every requirement of a milestone has a task and a test")
+    trace_cmd.add_argument("--milestone", metavar="ID", help="the milestone to check; default: the current one")
     plan_cmd = sub.add_parser("plan", help="check the requirements and milestones files, or write the milestone table into its document")
     plan_cmd.add_argument("plan_cmd", choices=["check", "render"], help="check: print every fault of the plan; render: write the table")
     sub.add_parser("ready", help="print the names of the tasks that can start now, one per line; with the Kata tracker, after a sync")
@@ -1840,6 +1882,8 @@ def main(argv: list[str] | None = None) -> int:
     project = load_project(root)
     if args.cmd == "plan":
         return plan.run(project.root, project.lw, args.plan_cmd)
+    if args.cmd == "trace":
+        return trace.run(project.root, project.lw, args.milestone)
     if args.cmd == "run":
         ok = True
         # Resolved once, so every task of this run starts from the same commit
@@ -1850,7 +1894,7 @@ def main(argv: list[str] | None = None) -> int:
             for task_id in args.tasks:
                 try:
                     outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
-                except (BusyError, NotReadyError) as exc:
+                except (BusyError, NotReadyError, TraceError) as exc:
                     print(f"lw run: {task_id}: {exc}", file=sys.stderr)
                     ok = False
                     continue

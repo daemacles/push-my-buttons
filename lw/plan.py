@@ -16,6 +16,7 @@ is ever edited by this module.
     id = "R-6A-1"
     text = "the words of the spec this ID stands for"
     source = "docs/OTHER.md"    optional: a source file other than `spec`
+    check = "hand"              optional: "test" (default) or "hand"; see `trace`
 
 `milestones.toml`:
 
@@ -49,6 +50,9 @@ from lw import regions
 # Milestone states in the order a plan moves through them.
 STATES = ("done", "current", "planned")
 
+# How a requirement is validated: by a test the orchestrator wrote, or by a person.
+CHECKS = ("test", "hand")
+
 # What a requirement's ID may look like.
 _ID_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9._-]*")
 
@@ -66,11 +70,15 @@ class Requirement:
             of spaces there do not matter.
         source: Path of the file that holds the words, relative to the
             project root. It is the file's `spec` when the entry names none.
+        check: How the requirement is validated, one of `CHECKS` as written
+            in the file; `check` reports any other value. `hand` means a
+            person validates it and no test is expected.
     """
 
     id: str
     text: str
     source: str
+    check: str = "test"
 
 
 @dataclass
@@ -181,6 +189,7 @@ def load_requirements(root: Path, lw: Path) -> list[Requirement]:
                 id=_string(root, path, table, "id", where),
                 text=_string(root, path, table, "text", where),
                 source=_string(root, path, table, "source", where, default=spec),
+                check=_string(root, path, table, "check", where, default="test"),
             )
         )
     return out
@@ -242,6 +251,8 @@ def _check_requirements(root: Path, reqs: list[Requirement], label: str, finding
             findings.append(f"{label}: a requirement has an empty id")
         elif not _ID_PATTERN.fullmatch(req.id):
             findings.append(f"{label}: requirement {req.id!r}: id does not match {_ID_PATTERN.pattern}")
+        if req.check not in CHECKS:
+            findings.append(f"{label}: requirement {req.id!r}: unknown check {req.check!r}; use one of {', '.join(CHECKS)}")
         if req.id in seen and req.id not in reported:
             findings.append(f"{label}: requirement {req.id!r}: id is used more than once")
             reported.add(req.id)
