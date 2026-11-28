@@ -14,6 +14,7 @@ desktop Linux systems ship as ``bwrap``. It needs no root rights.
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 # Claude Code's own configuration and state locations under the home
@@ -24,6 +25,27 @@ _CLAUDE_STATE = (".claude", ".claude.json", ".config/claude", ".cache/claude", "
 def available() -> bool:
     """Reports whether the sandboxing tool is installed."""
     return shutil.which("bwrap") is not None
+
+
+def starts() -> bool:
+    """Reports whether a sandbox can be started here and now.
+
+    The tool can be installed and still be refused, most often because the
+    caller is itself inside a sandbox. Its own error and exit status would
+    then be taken for those of the command it was meant to run.
+
+    Returns:
+        True when a command that does nothing ran inside a sandbox and
+        succeeded. False when the tool is missing, was refused, or did not
+        answer within a few seconds.
+    """
+    if not available():
+        return False
+    try:
+        done = subprocess.run(wrap(["true"], [], Path("/")), capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
 
 
 def wrap(cmd: list[str], writable: list[Path], cwd: Path, hidden: list[Path] | None = None) -> list[str]:

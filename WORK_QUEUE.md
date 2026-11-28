@@ -2,7 +2,7 @@
 
 A snapshot of what the orchestrator is doing, has queued and is waiting on. One line per task. Finished work is removed, not kept.
 
-Last updated: 2026-11-27 22:01 PST
+Last updated: 2026-11-27 22:34 PST
 
 ## In progress
 
@@ -21,4 +21,3 @@ Last updated: 2026-11-27 22:01 PST
 4. Both servers run at temperature 0.6 since 2026-11-27, by Jim's instruction; turtle's routes require it. To measure on the first task that runs on `fast`: where a worker compacts now that the server holds 122,880 tokens and workers are told 112,000, and how fast long turns are.
 2. Whole-PC power from the smart plug (spec OI-10): low priority by Jim's word of 2026-11-27. Bring it up when he asks what to do next and nothing presses. It waits for the energy and power sensors in Home Assistant.
 3. `HANDOFF.md` says no merge to `main` without Jim's approval; SAFE-7 is relaxed since draft 28. To be corrected at its next rewrite.
-5. Proposal for Jim, not built: `_run_gate` should check that a sandbox starts before it takes a command's exit status as the command's, and `baseline` should refuse to record a failing command with no failing line. It is the likely cause, not proved, of the empty baseline of 2026-11-27 (`MEASUREMENTS.md`). `lw doctor` already reports that state.

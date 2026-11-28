@@ -156,15 +156,15 @@ def _commands(project: supervisor.Project) -> list[str]:
     if not project.regression:
         out.append("warn: regression: the settings list no regression command, so nothing guards against new failures")
     else:
-        record = supervisor.baseline(project, base)
+        try:
+            record = supervisor.baseline(project, base)
+        except (supervisor.BaselineError, supervisor.SandboxError) as exc:
+            return [*out, f"missing: regression: {_one_line(str(exc))}"]
         for command in project.regression:
             result = record.get(command)
             if result is None:
                 out.append(f"warn: regression `{command}`: the baseline recorded for this commit does not hold it; "
                            f"delete .lw/records/baseline-{base[:12]}.json to measure again")
-            elif result["exit"] != 0 and not result["failing"]:
-                out.append(f"missing: regression `{command}`: exit {result['exit']} and no output line matches fail_line, so old failures "
-                           f"cannot be told from new ones; delete .lw/records/baseline-{base[:12]}.json to measure again")
             else:
                 out.append(f"ok: regression `{command}`: exit {result['exit']}, {len(result['failing'])} failing lines")
     if not project.gate_commands:

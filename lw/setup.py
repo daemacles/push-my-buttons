@@ -200,7 +200,9 @@ def sync(root: Path, template: str | None = None, check: bool = False, templates
         SetupError: The directory is not a git repository with a commit, no
             template is given or recorded, the name is unknown, or a template
             file is missing. The message names the templates the system has
-            when the name is the problem.
+            when the name is the problem. It is also raised when the files
+            are written and the baseline cannot be recorded; the message then
+            holds the lines about the files and the reason.
         ValueError: A settings file of the project is not valid TOML, when the
             baseline is recorded.
     """
@@ -239,7 +241,11 @@ def sync(root: Path, template: str | None = None, check: bool = False, templates
     (lw / "tasks").mkdir(parents=True, exist_ok=True)
     project = supervisor.load_project(root)
     base = supervisor._git(root, "rev-parse", "HEAD").strip()
-    record = supervisor.baseline(project, base)
+    try:
+        record = supervisor.baseline(project, base)
+    except (supervisor.BaselineError, supervisor.SandboxError) as exc:
+        # The files are written by now; the caller is told both.
+        raise SetupError("\n".join([*lines, f"the baseline was not recorded: {exc}"])) from exc
     for command, result in record.items():
         lines.append(f"baseline {base[:12]}: `{command}` exit {result['exit']}, {len(result['failing'])} failing lines")
     if not record:

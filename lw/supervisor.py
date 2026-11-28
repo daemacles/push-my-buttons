@@ -394,6 +394,18 @@ class BusyError(RuntimeError):
     """Raised when something that only one run may hold is held by another run."""
 
 
+class SandboxError(RuntimeError):
+    """Raised when the sandboxing tool is installed and cannot start a sandbox."""
+
+
+class BaselineError(RuntimeError):
+    """Raised when a regression command fails at the base commit without naming a failing test.
+
+    Such a result cannot serve as a baseline: with no failing line recorded,
+    every failure a task's work shows later would count as new.
+    """
+
+
 class NotReadyError(RuntimeError):
     """Raised when a task is asked to run while a task it needs is not merged."""
 
@@ -585,9 +597,18 @@ def _run_gate(project: Project, worktree: Path, command: str) -> tuple[int, str]
     Returns:
         The exit status and the combined output. A command that exceeds the
         time limit yields status 124.
+
+    Raises:
+        SandboxError: The sandboxing tool is installed and cannot start a
+            sandbox. The command is not run.
     """
     cmd = ["sh", "-c", command]
     if sandbox.available():
+        # Without this the tool's own failure would be returned as the
+        # command's exit status, with output that names no failing test.
+        if not sandbox.starts():
+            raise SandboxError("the sandboxing tool `bwrap` is installed but cannot start a sandbox here; "
+                               "this happens inside another sandbox. No command was run.")
         cmd = sandbox.wrap(cmd, project.writable(worktree), worktree, project.hidden_paths(worktree))
     try:
         done = subprocess.run(
@@ -621,6 +642,12 @@ def baseline(project: Project, base: str) -> dict:
     Returns:
         A map from each regression command to its exit status and its failing
         lines at that commit.
+
+    Raises:
+        SandboxError: No sandbox can be started to run the commands in.
+        BaselineError: A command failed and no line of its output matches the
+            project's `fail_line`. Nothing is recorded, so the next call
+            measures again.
     """
     cache = project.lw / "records" / f"baseline-{base[:12]}.json"
     name = f"baseline-{base[:12]}"
@@ -628,7 +655,10 @@ def baseline(project: Project, base: str) -> dict:
     # what the first one measured.
     with _locked(project, name):
         if cache.exists():
-            return json.loads(cache.read_text(encoding="utf-8"))
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            # A record of a failure with no failing line is not a baseline; it is measured again.
+            if not any(r["exit"] != 0 and not r["failing"] for r in cached.values()):
+                return cached
         result: dict = {}
         if project.regression:
             path = project.lw / "worktrees" / name
@@ -638,7 +668,13 @@ def baseline(project: Project, base: str) -> dict:
             try:
                 for command in project.regression:
                     code, output = _run_gate(project, path, command)
-                    result[command] = {"exit": code, "failing": sorted(_failing_lines(project, output))}
+                    failing = sorted(_failing_lines(project, output))
+                    if code != 0 and not failing:
+                        raise BaselineError(
+                            f"`{command}` exits {code} at {base[:12]} and no line of its output matches fail_line "
+                            f"({project.fail_line!r}), so old failures could not be told from new ones. Its output ends: {_tail(output, 5)!r}"
+                        )
+                    result[command] = {"exit": code, "failing": failing}
             finally:
                 with _locked(project, "git"):
                     _git(project.root, "worktree", "remove", "--force", str(path), check=False)
@@ -1076,6 +1112,9 @@ def run_task(project: Project, task_id: str, base: str | None = None, routes: li
         FileNotFoundError: The task file does not exist.
         ValueError: The task file is incomplete or names an unknown route.
         BusyError: Another run of the same task is under way.
+        SandboxError: No sandbox can be started. No attempt is made.
+        BaselineError: The project's regression baseline cannot be recorded;
+            see `baseline`. No attempt is made.
         NotReadyError: A task this one needs is not merged into the commit
             the attempts start from, or an amendment that changes the scope
             is proposed and names a requirement the task serves. No attempt
@@ -1886,7 +1925,7 @@ def main(argv: list[str] | None = None) -> int:
             for task_id in args.tasks:
                 try:
                     outcome = run_task(project, task_id, base, args.routes.split(",") if args.routes else None)
-                except (BusyError, NotReadyError, TraceError) as exc:
+                except (BusyError, NotReadyError, TraceError, SandboxError, BaselineError) as exc:
                     print(f"lw run: {task_id}: {exc}", file=sys.stderr)
                     ok = False
                     continue

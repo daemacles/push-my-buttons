@@ -219,7 +219,9 @@ def test_regression_commands_report_exit_and_failing_lines(tmp_path, no_sandbox)
 def test_a_failing_regression_command_without_a_matching_line_is_missing(tmp_path, no_sandbox):
     project = _with(tmp_path, ["echo 'something broke'; exit 3"])
     (line,) = _about(doctor.examine(project), "regression")
-    assert _kind(line) == "missing" and "exit 3" in line and "fail_line" in line and "baseline-" in line
+    assert _kind(line) == "missing" and "exits 3" in line and "fail_line" in line
+    # Nothing was recorded, so the command is measured again once it is put right.
+    assert not list((project.lw / "records").glob("baseline-*.json"))
 
 
 def test_a_baseline_that_lacks_a_command_gets_a_warning_and_no_command_gets_one(tmp_path, no_sandbox):

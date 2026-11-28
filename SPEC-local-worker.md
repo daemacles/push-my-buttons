@@ -1,4 +1,4 @@
-# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 37)
+# Claude-orchestrated local coding worker on the T7920: Functional spec (draft 38)
 
 Jim wants to do software projects on his Dell T7920 workstation with a Claude Code session as the orchestrator and a locally served open-weights model doing the routine coding. You are that orchestrator session. This spec tells you what the system must achieve, what is built and measured, and what is still open. It replaces a long design conversation you cannot see.
 
@@ -266,7 +266,7 @@ Only open issues are listed (DOC-0). Numbers are not reused: OI-1 to OI-4 were s
 
 ## Appendix A. Architecture
 
-**Last updated:** 2026-11-27 22:01 PST.
+**Last updated:** 2026-11-27 22:34 PST.
 
 This appendix is the overview that DOC-1 requires. It describes the system as built, not as required. Whoever changes the system updates this appendix and its timestamp in the same piece of work (DOC-2), and updates the status table when a milestone is passed. Its purpose is to let Jim see the whole system and know where to start looking when something is escalated to him; A.5 is the index for that. Where it disagrees with the code, the code is right and this text is out of date.
 
@@ -449,6 +449,8 @@ Every failed attempt is recorded with the name of what failed it. That name poin
 | `project_gate` | Worker's code, usually a lint or documentation warning | The `gate-N.log` file in `.lw/runs/<task>/`; `[gates]` in `.lw/project.toml` |
 | `off_limits` | Worker reached for a source the project forbids. Report to Jim. | The transcript in `.lw/runs/<task>/`; `hidden` in `.lw/project.toml` |
 | `regression` | Worker's code broke something else, or a test that passes only sometimes | The check output; the baseline recorded by `lw sync` |
+| `lw run`, `lw sync` or `lw doctor` says that no sandbox can be started | Sandbox: the tool is installed and is refused, as it is inside another sandbox. No command is run and nothing is recorded. | Where the command was started from; `lw/sandbox.py` |
+| `lw run` or `lw sync` says that the baseline was not recorded | A regression command of the project fails at the base commit and no line of its output matches `fail_line`, so old failures could not be told from new ones. | The command by hand in the project; `regression` and `fail_line` in the settings |
 | `interrupted` | Nobody's fault: the run was stopped by hand. It is never the subject of a hand-off note, so `_ESCALATION` has no row for it. | The patch and transcript in `.lw/runs/<task>/`; then run the task again or finish it and review it with `--takeover` |
 | `route_skipped` | Records and routing | `lw query` for that route and kind of task; `[routing]` in `.lw/project.toml` |
 | Passed every check but wrong | Orchestrator's review, or acceptance tests that are too weak | The branch's diff against the task's goal |
@@ -554,3 +556,4 @@ Early assistant turns were read from a summary, not the original text. Jim's mes
 | 35 | 2026-11-27 | Steps 4c, 1a and 1b built by a Sonnet subagent and merged after the orchestrator's review: `lw queue --write`, the plan files, `lw plan check` and `lw plan render`. Appendix A updated. No requirement changed. |
 | 36 | 2026-11-27 | Steps 2 and 3 built by a Sonnet subagent and merged after the orchestrator's review: `lw trace` and `lw triage`. Appendix A updated. No requirement changed. |
 | 37 | 2026-11-27 | Step 5 built by a Sonnet subagent and merged: set-up by a repeatable `lw sync` from templates, as Jim asked, and `lw doctor`. `lw init` is gone and the command for Kata's tickets is `lw tickets`. PLAN-1 to PLAN-5 are built; section 6 gets their verification and Appendix A their state. PLAN-5 is not reworded: one step still sets a project up. |
+| 38 | 2026-11-27 | A change Jim approved that day, recorded in A.5: a gate command is not run when no sandbox can be started, and a regression baseline is not recorded when a command fails without naming a failing test. No requirement changed. |
